@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign In — ComfyUI OneClick All In One 2.0</title>
+    <link rel="icon" type="image/jpeg" href="{{ static_prefix }}/logo.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="{{ static_prefix }}/style.css" />
+  </head>
+  <body class="login-body">
+    <main class="login-shell">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="brand-mark login-mark">
+            <img src="{{ static_prefix }}/logo.jpg" alt="Prompt Alchemist Logo" class="brand-logo-img" />
+          </div>
+          <h1 class="login-title">
+            ComfyUI OneClick All In One
+            <span class="brand-version mono">2.0</span>
+          </h1>
+          <div class="login-byline">by Prompt Alchemist</div>
+          <span class="tag-pill accent mono login-target">{{ app_label }} Access</span>
+        </div>
+
+        {% if error %}
+        <div class="inline-feedback error login-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form method="post" action="{{ form_action }}" class="login-form">
+          <input type="hidden" name="next" value="{{ next_url }}" />
+
+          <div class="field-group">
+            <label for="login-password">Password</label>
+            <div class="input-with-btn">
+              <input
+                type="password"
+                id="login-password"
+                name="password"
+                placeholder="กรอกรหัสผ่านเพื่อเข้าใช้งาน"
+                autocomplete="current-password"
+                required
+                autofocus
+              />
+              <button type="button" class="input-eye" id="toggle-login-pw" title="แสดง/ซ่อนรหัสผ่าน">👁</button>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary login-submit">
+            Unlock {{ app_label }}
+          </button>
+        </form>
+
+        <div class="login-foot muted">
+          รหัสผ่านเริ่มต้น (Default): <code class="mono">password</code><br />
+          เปลี่ยนได้ผ่าน Environment Variable <code class="mono">COMFYUI_PASSWORD</code>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const btn = document.getElementById("toggle-login-pw");
+      const inp = document.getElementById("login-password");
+      if (btn && inp) {
+        btn.addEventListener("click", () => {
+          inp.type = inp.type === "password" ? "text" : "password";
+          inp.focus();
+        });
+      }
+    </script>
+  </body>
+</html>

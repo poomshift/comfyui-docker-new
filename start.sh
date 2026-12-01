@@ -4,6 +4,9 @@
 export UPDATE_ON_START=${UPDATE_ON_START:-"false"}
 export LOG_PATH=${LOG_PATH:-"/notebooks/backend.log"}
 export USE_SAGE_ATTENTION=${USE_SAGE_ATTENTION:-"false"}
+export COMFYUI_PASSWORD=${COMFYUI_PASSWORD-"password"}
+export COMFYUI_AUTH_PROXY=${COMFYUI_AUTH_PROXY:-"true"}
+export COMFYUI_INTERNAL_PORT=${COMFYUI_INTERNAL_PORT:-"8187"}
 export HF_TOKEN=${HF_TOKEN:-""}
 export CIVITAI_API_KEY=${CIVITAI_API_KEY:-""}
 export COMFYUI_PUBLIC_URL=${COMFYUI_PUBLIC_URL:-""}
@@ -103,6 +106,12 @@ CUDA_VISIBLE_DEVICES="" python /notebooks/log_viewer.py > "$LOG_PATH" 2>&1 &
 DASHBOARD_PID=$!
 echo "Started ComfyUI v2.0 Dashboard on port 8189 (PID: $DASHBOARD_PID)" | tee -a "$COMFY_LOG_FILE"
 cd /
+
+# Start Nginx Auth Proxy on port 8188 -> internal ComfyUI on 127.0.0.1:8187
+if [ "$COMFYUI_AUTH_PROXY" = "true" ] && command -v nginx >/dev/null 2>&1; then
+    nginx -t >> "$COMFY_LOG_FILE" 2>&1 && nginx >> "$COMFY_LOG_FILE" 2>&1
+    echo "Started Nginx Auth Proxy on port 8188 -> 127.0.0.1:$COMFYUI_INTERNAL_PORT" | tee -a "$COMFY_LOG_FILE"
+fi
 
 # Start JupyterLab early (CPU-only)
 CUDA_VISIBLE_DEVICES="" jupyter lab --allow-root --no-browser --ip=0.0.0.0 --port=8888 --NotebookApp.token="" --NotebookApp.password="" --notebook-dir=/workspace >/workspace/logs/jupyter.log 2>&1 &

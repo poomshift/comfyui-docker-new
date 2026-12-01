@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     aria2 \
     rsync \
     curl \
+    nginx \
     ca-certificates \
     && add-apt-repository ppa:deadsnakes/ppa \
     && apt-get update --yes \
@@ -67,6 +68,8 @@ COPY ./dto/ ./dto/
 COPY ./static/ ./static/
 COPY ./utils/ ./utils/
 COPY ./templates/ ./templates/
+COPY ./nginx/comfyui-auth.conf /etc/nginx/conf.d/comfyui-auth.conf
+RUN rm -f /etc/nginx/sites-enabled/default
 
 RUN chmod +x *.sh
 

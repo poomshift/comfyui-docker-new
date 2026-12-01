@@ -7,10 +7,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional
+from urllib.parse import parse_qs, quote
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -21,6 +22,18 @@ from dto.downloadRequest import (
     InspectRequest,
     RegistryInstallRequest,
     TemplateResolveRequest,
+)
+from services.auth_service import (
+    AUTH_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    create_session_token,
+    is_auth_enabled,
+    is_direct_loopback,
+    is_https_request,
+    is_request_authenticated,
+    sanitize_next_url,
+    verify_password,
+    verify_session_token,
 )
 from services.comfyui_manager import comfyui_manager
 from services.config import (
@@ -98,6 +111,42 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
+_PUBLIC_EXACT_PATHS = {
+    "/login",
+    "/logout",
+    "/auth/login",
+    "/auth/logout",
+    "/auth/verify",
+    "/api/health",
+    "/static/style.css",
+    "/static/logo.jpg",
+}
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    if not is_auth_enabled():
+        return await call_next(request)
+
+    path = request.url.path
+    if path in _PUBLIC_EXACT_PATHS:
+        return await call_next(request)
+
+    # Allow start.sh direct loopback call to start ComfyUI on container boot
+    if path == "/api/comfyui/start" and request.method == "POST" and is_direct_loopback(request):
+        return await call_next(request)
+
+    if is_request_authenticated(request):
+        return await call_next(request)
+
+    if path.startswith("/api/") or path.startswith("/download/"):
+        return JSONResponse({"detail": "Authentication required"}, status_code=401)
+
+    target = request.url.path
+    if request.url.query:
+        target = f"{target}?{request.url.query}"
+    return RedirectResponse(url=f"/login?next={quote(target, safe='/?=&')}", status_code=302)
+
 
 def _public_url_override(env_var: str) -> Optional[str]:
     value = (os.getenv(env_var) or "").strip().rstrip("/")
@@ -148,11 +197,99 @@ def _stream_output_zip() -> Iterator[bytes]:
         tmp.close()
 
 
+# -------------------- Authentication (Dashboard + Nginx ComfyUI Gate) --------------------
+
+
+def _render_login(
+    request: Request,
+    next_url: str,
+    error: Optional[str] = None,
+    status_code: int = 200,
+):
+    prefix = (request.headers.get("x-auth-prefix") or "").rstrip("/")
+    app_label = (request.headers.get("x-auth-app") or "Dashboard").strip() or "Dashboard"
+    static_prefix = f"{prefix}/static" if prefix else "/static"
+    form_action = f"{prefix}/login" if prefix else "/login"
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        status_code=status_code,
+        context={
+            "request": request,
+            "next_url": sanitize_next_url(next_url),
+            "error": error,
+            "app_label": app_label,
+            "static_prefix": static_prefix,
+            "form_action": form_action,
+        },
+    )
+
+
+@app.get("/auth/verify")
+async def auth_verify(request: Request):
+    if is_request_authenticated(request):
+        return Response(status_code=200)
+    return Response(status_code=401)
+
+
+@app.get("/login", response_class=HTMLResponse)
+@app.get("/auth/login", response_class=HTMLResponse)
+async def login_page(request: Request, next: str = Query(default="/")):
+    safe_next = sanitize_next_url(next)
+    if not is_auth_enabled() or is_request_authenticated(request):
+        return RedirectResponse(url=safe_next, status_code=302)
+    return _render_login(request, next_url=safe_next)
+
+
+@app.post("/login")
+@app.post("/auth/login")
+async def login_submit(request: Request):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    form = parse_qs(raw_body, keep_blank_values=True)
+    password = (form.get("password") or [""])[0]
+    next_url = sanitize_next_url((form.get("next") or ["/"])[0])
+
+    if not verify_password(password):
+        return _render_login(
+            request,
+            next_url=next_url,
+            error="รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง",
+            status_code=401,
+        )
+
+    resp = RedirectResponse(url=next_url, status_code=303)
+    resp.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=create_session_token(),
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@app.get("/logout")
+@app.post("/logout")
+@app.get("/auth/logout")
+@app.post("/auth/logout")
+async def logout(request: Request):
+    prefix = (request.headers.get("x-auth-prefix") or "").rstrip("/")
+    login_target = f"{prefix}/login" if prefix else "/login"
+    resp = RedirectResponse(url=login_target, status_code=303)
+    resp.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
+    return resp
+
+
 # -------------------- WebSocket --------------------
 
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if is_auth_enabled() and not verify_session_token(websocket.cookies.get(AUTH_COOKIE_NAME)):
+        await websocket.close(code=4401, reason="Unauthorized")
+        return
     await ws_hub.connect(websocket)
     try:
         telemetry = await asyncio.to_thread(get_realtime_telemetry)
@@ -424,6 +561,7 @@ async def index(request: Request):
             "proxy_url": urls["comfyUrl"],
             "jupyter_url": urls["jupyterUrl"],
             "is_runpod": urls["isRunpod"],
+            "auth_enabled": is_auth_enabled(),
             "model_directories_json": json.dumps(MODEL_DIRECTORIES),
             "env_status_json": json.dumps(get_env_status()),
         },

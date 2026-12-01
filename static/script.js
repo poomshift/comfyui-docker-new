@@ -195,7 +195,7 @@ function renderComfyStatus(status) {
   switch (status.state) {
     case "running":
       pill.classList.add("is-running");
-      label = `ComfyUI Running · :${status.port || 8188}`;
+      label = `ComfyUI Running :${status.port || 8188}`;
       break;
     case "starting":
       pill.classList.add("is-starting");

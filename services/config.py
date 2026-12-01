@@ -13,6 +13,10 @@ SETUP_STATE_FILE = LOGS_DIR / ".setup_state"
 CACHE_DIR = Path(os.getenv("DASHBOARD_CACHE_DIR", str(WORKSPACE_DIR / ".cache" / "dashboard")))
 
 COMFYUI_PORT = int(os.getenv("COMFYUI_PORT", "8188"))
+COMFYUI_AUTH_PROXY = (os.getenv("COMFYUI_AUTH_PROXY", "false") or "").strip().lower() in ("true", "1", "yes")
+COMFYUI_INTERNAL_PORT = int(
+    os.getenv("COMFYUI_INTERNAL_PORT", "8187" if COMFYUI_AUTH_PROXY else str(COMFYUI_PORT))
+)
 JUPYTER_PORT = int(os.getenv("JUPYTER_PORT", "8888"))
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8189"))
 

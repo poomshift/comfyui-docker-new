@@ -7,7 +7,13 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from services.config import COMFY_LOG_FILE, COMFYUI_DIR, COMFYUI_PORT
+from services.config import (
+    COMFY_LOG_FILE,
+    COMFYUI_AUTH_PROXY,
+    COMFYUI_DIR,
+    COMFYUI_INTERNAL_PORT,
+    COMFYUI_PORT,
+)
 from services.log_service import log_service
 from services.system_service import get_setup_state
 from services.ws_hub import ws_hub
@@ -67,7 +73,7 @@ class ComfyUIManager:
     async def _probe_http_ready(self) -> bool:
         try:
             async with httpx.AsyncClient(timeout=1.5) as client:
-                resp = await client.get(f"http://127.0.0.1:{COMFYUI_PORT}/system_stats")
+                resp = await client.get(f"http://127.0.0.1:{COMFYUI_INTERNAL_PORT}/system_stats")
                 return resp.status_code == 200
         except Exception:
             return False
@@ -203,21 +209,23 @@ class ComfyUIManager:
             self.last_error = None
             await self._broadcast_status()
 
+            listen_host = "127.0.0.1" if COMFYUI_AUTH_PROXY else "0.0.0.0"
+            bind_port = COMFYUI_INTERNAL_PORT if COMFYUI_AUTH_PROXY else COMFYUI_PORT
             cmd = [
                 sys.executable,
                 "-u",
                 str(main_py),
                 "--listen",
-                "0.0.0.0",
+                listen_host,
                 "--port",
-                str(COMFYUI_PORT),
+                str(bind_port),
             ]
             if self.use_sage_attention:
                 cmd.append("--use-sage-attention")
 
             log_service.append_log("====================================================================", prefix="Supervisor")
             log_service.append_log(
-                f"Starting ComfyUI on port {COMFYUI_PORT} (sage_attention={self.use_sage_attention})...",
+                f"Starting ComfyUI on {listen_host}:{bind_port} (public :{COMFYUI_PORT}, auth_proxy={COMFYUI_AUTH_PROXY}, sage_attention={self.use_sage_attention})...",
                 prefix="Supervisor",
             )
 
