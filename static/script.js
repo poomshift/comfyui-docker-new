@@ -21,6 +21,8 @@ const state = {
   dockDrawerOpen: false,
   modalTemplate: null,
   modalResolved: null,
+  warnTemplateName: null,
+  warnMissingFiles: [],
   // Downloaders
   civitaiData: null,
   hfData: null,
@@ -748,6 +750,91 @@ async function enqueueDockFiles() {
   } catch (err) {
     toast(`ส่งเข้าคิวไม่สำเร็จ: ${err.message}`, "error");
     renderDockPlan();
+  }
+}
+
+async function handleOpenTemplateWithCheck(name, triggerEl = null) {
+  const url = buildComfyTemplateUrl(name);
+  const tpl = state.templates.find((t) => t.name === name);
+  const title = tpl?.title || name;
+
+  const origText = triggerEl ? triggerEl.textContent : null;
+  if (triggerEl) {
+    triggerEl.textContent = "Checking...";
+    triggerEl.style.pointerEvents = "none";
+  }
+
+  try {
+    const res = await apiFetch("/api/templates/resolve", {
+      method: "POST",
+      body: JSON.stringify({ names: [name] }),
+    });
+    const files = res.files || [];
+    const missing = files.filter((f) => {
+      if (f.installed) return false;
+      const job = findJobForModel(f.directory, f.name);
+      return !(job && (job.status === "completed" || job.status === "skipped"));
+    });
+
+    if (missing.length === 0) {
+      const win = window.open(url, "_blank", "noopener");
+      if (!win) {
+        window.location.href = url;
+      }
+      return;
+    }
+
+    const inProgress = missing.filter((f) => {
+      const job = findJobForModel(f.directory, f.name);
+      return job && (job.status === "downloading" || job.status === "queued");
+    });
+
+    state.warnTemplateName = name;
+    state.warnMissingFiles = missing;
+
+    $("warn-modal-title").textContent = inProgress.length > 0
+      ? "โมเดลบางไฟล์ยังดาวน์โหลดไม่เสร็จ"
+      : "ยังไม่ได้ดาวน์โหลดโมเดลสำหรับ Workflow นี้";
+
+    $("warn-modal-desc").textContent =
+      `Workflow "${title}" ยังขาดโมเดลอีก ${missing.length} จาก ${files.length} ไฟล์ หากเปิดใน ComfyUI ตอนนี้จะยังไม่สามารถกดรันได้จนกว่าจะโหลดครบ`;
+
+    $("warn-modal-files").innerHTML = missing
+      .map(
+        (f) => `
+        <div class="file-row">
+          <div class="file-row-left">
+            <div class="file-row-info">
+              <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+              <div class="file-row-sub">
+                <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
+                ${renderFileStatusBadge(f)}
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    $("btn-warn-open-anyway").href = url;
+    const dlBtn = $("btn-warn-download-first");
+    const needDownload = missing.filter((f) => {
+      const job = findJobForModel(f.directory, f.name);
+      return !(job && (job.status === "downloading" || job.status === "queued"));
+    });
+    dlBtn.hidden = needDownload.length === 0;
+    dlBtn.textContent = `ดาวน์โหลด ${needDownload.length} ไฟล์ที่ขาด`;
+
+    $("missing-warn-modal").hidden = false;
+  } catch (err) {
+    // If check fails unexpectedly, still let user open ComfyUI directly
+    window.open(url, "_blank", "noopener");
+  } finally {
+    if (triggerEl && origText !== null) {
+      triggerEl.textContent = origText;
+      triggerEl.style.pointerEvents = "";
+    }
   }
 }
 
@@ -1816,13 +1903,10 @@ function bindEvents() {
   });
   $("rail-active-download").addEventListener("click", () => switchView("queue"));
 
-  // Promo banner dismiss
-  if (localStorage.getItem("dismiss_promo_ads2") === "1") {
-    $("promo-banner").hidden = true;
-  }
+  // Promo banner dismiss (hides for current view only; reappears on refresh)
+  localStorage.removeItem("dismiss_promo_ads2");
   $("btn-dismiss-promo").addEventListener("click", () => {
     $("promo-banner").hidden = true;
-    localStorage.setItem("dismiss_promo_ads2", "1");
   });
 
   // ComfyUI controls
@@ -1865,7 +1949,9 @@ function bindEvents() {
   $("template-grid").addEventListener("click", (e) => {
     const openLink = e.target.closest("[data-open-tpl]");
     if (openLink) {
+      e.preventDefault();
       e.stopPropagation();
+      handleOpenTemplateWithCheck(openLink.dataset.openTpl, openLink);
       return;
     }
     const inspectBtn = e.target.closest("[data-inspect-tpl]");
@@ -1889,8 +1975,56 @@ function bindEvents() {
     if (e.key === "/" && state.view === "templates" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
       e.preventDefault();
       $("template-search").focus();
-    } else if (e.key === "Escape" && !$("template-modal").hidden) {
-      $("template-modal").hidden = true;
+    } else if (e.key === "Escape") {
+      if (!$("missing-warn-modal").hidden) $("missing-warn-modal").hidden = true;
+      else if (!$("template-modal").hidden) $("template-modal").hidden = true;
+    }
+  });
+
+  // Missing Models Warning Modal bindings
+  $("btn-close-warn-modal").addEventListener("click", () => ($("missing-warn-modal").hidden = true));
+  $("btn-warn-cancel").addEventListener("click", () => ($("missing-warn-modal").hidden = true));
+  $("missing-warn-modal").addEventListener("click", (e) => {
+    if (e.target === $("missing-warn-modal")) $("missing-warn-modal").hidden = true;
+  });
+  $("btn-warn-open-anyway").addEventListener("click", () => {
+    $("missing-warn-modal").hidden = true;
+  });
+  $("btn-warn-download-first").addEventListener("click", async () => {
+    const name = state.warnTemplateName;
+    const files = (state.warnMissingFiles || []).filter((f) => {
+      const job = findJobForModel(f.directory, f.name);
+      return !(job && (job.status === "downloading" || job.status === "queued"));
+    });
+    if (!name || !files.length) {
+      $("missing-warn-modal").hidden = true;
+      return;
+    }
+    const tpl = state.templates.find((t) => t.name === name);
+    $("missing-warn-modal").hidden = true;
+    try {
+      const res = await apiFetch("/api/downloads", {
+        method: "POST",
+        body: JSON.stringify({
+          items: files.map((f) => ({
+            url: f.url,
+            filename: f.name,
+            directory: f.directory,
+            source: "template",
+            workflow_name: tpl?.title || name,
+          })),
+        }),
+      });
+      mergeJobs(res.jobs || []);
+      // Select this template so the inline progress dock immediately tracks the download
+      if (!state.selectedTemplates.has(name)) {
+        toggleTemplateSelection(name);
+      } else {
+        renderDockPlan();
+      }
+      toast(`เริ่มดาวน์โหลด ${files.length} ไฟล์สำหรับ ${tpl?.title || name} แล้ว`, "accent");
+    } catch (err) {
+      toast(`เริ่มดาวน์โหลดไม่สำเร็จ: ${err.message}`, "error");
     }
   });
 

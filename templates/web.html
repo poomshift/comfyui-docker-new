@@ -764,6 +764,30 @@
       </div>
     </div>
 
+    <!-- ==================== MISSING MODELS WARNING MODAL ==================== -->
+    <div class="modal-backdrop" id="missing-warn-modal" hidden>
+      <div class="modal-card warn-modal-card" role="dialog" aria-modal="true" aria-labelledby="warn-modal-title">
+        <div class="modal-head">
+          <div>
+            <div class="modal-eyebrow mono warn-eyebrow">MISSING MODELS WARNING</div>
+            <h2 class="modal-title" id="warn-modal-title">ยังไม่ได้ดาวน์โหลดโมเดลให้ครบ</h2>
+          </div>
+          <button type="button" class="btn btn-ghost icon-only" id="btn-close-warn-modal" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-desc" id="warn-modal-desc"></p>
+          <div class="file-rows warn-files-box" id="warn-modal-files"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" id="btn-warn-cancel">ยกเลิก</button>
+          <div class="modal-foot-right">
+            <a href="#" target="_blank" rel="noopener" class="btn btn-surface" id="btn-warn-open-anyway">เปิด ComfyUI ต่อไปเลย ↗</a>
+            <button type="button" class="btn btn-primary" id="btn-warn-download-first">ดาวน์โหลดโมเดลก่อน</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== TOAST STACK ==================== -->
     <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 

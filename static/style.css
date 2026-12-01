@@ -2373,6 +2373,22 @@ input[type="search"] {
   margin-bottom: 3px;
 }
 
+.warn-modal-card {
+  max-width: 560px;
+}
+
+.warn-eyebrow {
+  color: var(--warning);
+}
+
+.warn-files-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
 .modal-title {
   margin: 0;
   font-size: 18px;
