@@ -222,21 +222,6 @@
               </button>
             </div>
 
-            <div class="view-header">
-              <div>
-                <h1 class="view-title">Official Workflow Templates</h1>
-                <p class="view-subtitle">
-                  เลือก Workflow ที่ต้องการใช้ (เลือกได้หลายรายการ) ระบบจะรวมไฟล์โมเดล ตัดไฟล์ซ้ำ และดาวน์โหลดเข้าโฟลเดอร์ ComfyUI ให้ครบอัตโนมัติ
-                </p>
-              </div>
-              <div class="view-header-actions">
-                <button type="button" class="btn btn-surface" id="btn-refresh-templates">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" /></svg>
-                  <span>Sync Templates</span>
-                </button>
-              </div>
-            </div>
-
             <div class="filter-toolbar">
               <div class="search-field">
                 <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
@@ -258,6 +243,10 @@
                   <option value="name">ชื่อ A → Z</option>
                 </select>
                 <span class="result-count mono" id="template-result-count"></span>
+                <button type="button" class="btn btn-surface" id="btn-refresh-templates" title="ซิงก์รายการ Official Templates ล่าสุด">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" /></svg>
+                  <span>Sync</span>
+                </button>
               </div>
             </div>
 
