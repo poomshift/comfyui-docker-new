@@ -1140,14 +1140,27 @@ input[type="search"] {
   color: var(--danger);
 }
 
-.tpl-inspect-btn {
+.tpl-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.tpl-inspect-btn,
+.tpl-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 3px 8px;
   border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text-secondary);
+  font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   flex-shrink: 0;
   transition: all 0.14s ease;
@@ -1157,6 +1170,19 @@ input[type="search"] {
   border-color: var(--accent-border);
   color: var(--accent-bright);
   background: var(--accent-soft);
+}
+
+.tpl-open-btn {
+  border-color: var(--accent-border);
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.tpl-open-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .load-more-wrap {
@@ -2062,6 +2088,13 @@ input[type="search"] {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.modal-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .modal-foot-right {

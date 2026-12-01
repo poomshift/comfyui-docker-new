@@ -73,6 +73,11 @@ function formatEta(seconds) {
   return `${h}h ${m % 60}m`;
 }
 
+function buildComfyTemplateUrl(templateName) {
+  const base = (BOOT.proxyUrl || "http://localhost:8188").replace(/\/+$/, "");
+  return `${base}/?template=${encodeURIComponent(templateName)}`;
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -376,7 +381,10 @@ function renderTemplateGrid() {
             <p class="tpl-desc">${escapeHtml(tpl.description || "Official ComfyUI workflow template")}</p>
             <div class="tpl-foot">
               <div class="tpl-tags">${modelChips}</div>
-              <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}">Files</button>
+              <div class="tpl-card-actions">
+                <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}" title="ดูรายชื่อไฟล์โมเดลที่ต้องใช้">Files</button>
+                <a href="${escapeHtml(buildComfyTemplateUrl(tpl.name))}" target="_blank" rel="noopener" class="tpl-open-btn" data-open-tpl="${escapeHtml(tpl.name)}" title="เปิด Workflow นี้ใน ComfyUI ทันที">Open ↗</a>
+              </div>
             </div>
           </div>
         </article>
@@ -580,6 +588,11 @@ async function openTemplateModal(name) {
     tutBtn.hidden = false;
   } else {
     tutBtn.hidden = true;
+  }
+
+  const openComfyBtn = $("modal-tpl-open-comfy");
+  if (openComfyBtn) {
+    openComfyBtn.href = buildComfyTemplateUrl(name);
   }
 
   $("btn-modal-toggle-select").textContent = state.selectedTemplates.has(name)
@@ -1356,6 +1369,11 @@ function bindEvents() {
     renderTemplateGrid();
   });
   $("template-grid").addEventListener("click", (e) => {
+    const openLink = e.target.closest("[data-open-tpl]");
+    if (openLink) {
+      e.stopPropagation();
+      return;
+    }
     const inspectBtn = e.target.closest("[data-inspect-tpl]");
     if (inspectBtn) {
       e.stopPropagation();
