@@ -6,6 +6,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+try:
+    import psutil
+    # Prime non-blocking cpu_percent measurement
+    psutil.cpu_percent(interval=None)
+except ImportError:
+    psutil = None
+
 from services.config import (
     COMFYUI_DIR,
     CUSTOM_NODES_DIR,
@@ -76,6 +83,88 @@ def get_gpu_stats() -> Optional[Dict[str, Any]]:
         }
     except Exception:
         return None
+
+
+def _read_int_file(path: str) -> Optional[int]:
+    try:
+        raw = Path(path).read_text(encoding="utf-8").strip()
+        if raw.isdigit():
+            return int(raw)
+    except Exception:
+        pass
+    return None
+
+
+def get_cpu_stats() -> Dict[str, Any]:
+    """Return realtime CPU utilization (%) and logical core count."""
+    cores = os.cpu_count() or 1
+    percent = 0.0
+    if psutil is not None:
+        try:
+            percent = float(psutil.cpu_percent(interval=None))
+            cores = psutil.cpu_count(logical=True) or cores
+        except Exception:
+            percent = 0.0
+    else:
+        try:
+            load1, _, _ = os.getloadavg()
+            percent = min(100.0, (load1 / max(cores, 1)) * 100.0)
+        except Exception:
+            percent = 0.0
+
+    return {
+        "percent": round(max(0.0, min(100.0, percent)), 1),
+        "cores": cores,
+    }
+
+
+def get_ram_stats() -> Dict[str, Any]:
+    """Return realtime RAM usage, honoring Docker/RunPod cgroup memory limits when set."""
+    total_bytes = 0
+    used_bytes = 0
+    percent = 0.0
+
+    if psutil is not None:
+        try:
+            vm = psutil.virtual_memory()
+            total_bytes = int(vm.total)
+            used_bytes = int(vm.used)
+            percent = float(vm.percent)
+        except Exception:
+            pass
+
+    # On Linux containers (RunPod), prefer cgroup v2/v1 limit if it caps below host RAM
+    if os.name == "posix" and total_bytes > 0:
+        cg2_max = _read_int_file("/sys/fs/cgroup/memory.max")
+        cg2_cur = _read_int_file("/sys/fs/cgroup/memory.current")
+        if cg2_max and cg2_cur is not None and 0 < cg2_max < total_bytes:
+            total_bytes = cg2_max
+            used_bytes = min(cg2_cur, total_bytes)
+            percent = (used_bytes / total_bytes) * 100.0
+        else:
+            cg1_max = _read_int_file("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+            cg1_cur = _read_int_file("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+            if cg1_max and cg1_cur is not None and 0 < cg1_max < total_bytes:
+                total_bytes = cg1_max
+                used_bytes = min(cg1_cur, total_bytes)
+                percent = (used_bytes / total_bytes) * 100.0
+
+    return {
+        "totalBytes": total_bytes,
+        "usedBytes": used_bytes,
+        "freeBytes": max(0, total_bytes - used_bytes),
+        "percent": round(max(0.0, min(100.0, percent)), 1),
+    }
+
+
+def get_realtime_telemetry() -> Dict[str, Any]:
+    """Collect CPU, RAM, GPU, and Disk usage snapshot."""
+    return {
+        "cpu": get_cpu_stats(),
+        "ram": get_ram_stats(),
+        "gpu": get_gpu_stats(),
+        "disk": get_disk_stats(),
+    }
 
 
 def get_disk_stats() -> Dict[str, Any]:

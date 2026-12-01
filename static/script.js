@@ -241,36 +241,136 @@ function renderEnvStatus(env) {
   }
 }
 
+function meterLevelClass(percent, warnAt = 75, critAt = 90) {
+  if (percent >= critAt) return "crit";
+  if (percent >= warnAt) return "warn";
+  return "";
+}
+
+function renderTelemetry(data) {
+  if (!data) return;
+
+  // CPU
+  if (data.cpu) {
+    const cpuPct = Number(data.cpu.percent || 0);
+    const cpuCls = meterLevelClass(cpuPct);
+    const topCpu = $("cpu-text");
+    const topCpuBar = $("cpu-bar");
+    if (topCpu) topCpu.textContent = `${Math.round(cpuPct)}%`;
+    if (topCpuBar) {
+      topCpuBar.style.width = `${Math.min(100, cpuPct)}%`;
+      topCpuBar.className = `micro-bar-fill ${cpuCls}`;
+    }
+
+    const hwCpu = $("hw-cpu-val");
+    const hwCpuBar = $("hw-cpu-bar");
+    if (hwCpu) hwCpu.textContent = `${cpuPct.toFixed(0)}% · ${data.cpu.cores || 1}c`;
+    if (hwCpuBar) {
+      hwCpuBar.style.width = `${Math.min(100, cpuPct)}%`;
+      hwCpuBar.className = `hw-bar-fill ${cpuCls}`;
+    }
+  }
+
+  // RAM
+  if (data.ram && data.ram.totalBytes > 0) {
+    const usedGb = data.ram.usedBytes / 1024 ** 3;
+    const totalGb = data.ram.totalBytes / 1024 ** 3;
+    const ramPct = Number(data.ram.percent || 0);
+    const ramCls = meterLevelClass(ramPct, 80, 92);
+
+    const topRam = $("ram-text");
+    const topRamBar = $("ram-bar");
+    if (topRam) topRam.textContent = `${usedGb.toFixed(1)}/${totalGb.toFixed(0)}G`;
+    if (topRamBar) {
+      topRamBar.style.width = `${Math.min(100, ramPct)}%`;
+      topRamBar.className = `micro-bar-fill ${ramCls}`;
+    }
+
+    const hwRam = $("hw-ram-val");
+    const hwRamBar = $("hw-ram-bar");
+    if (hwRam) hwRam.textContent = `${usedGb.toFixed(1)} / ${totalGb.toFixed(0)} GB (${Math.round(ramPct)}%)`;
+    if (hwRamBar) {
+      hwRamBar.style.width = `${Math.min(100, ramPct)}%`;
+      hwRamBar.className = `hw-bar-fill ${ramCls}`;
+    }
+  }
+
+  // GPU & VRAM
+  const gpuText = $("gpu-text");
+  const gpuBar = $("gpu-bar");
+  const hwGpuName = $("hw-gpu-name");
+  const hwGpuVal = $("hw-gpu-val");
+  const hwGpuBar = $("hw-gpu-bar");
+  const hwVramVal = $("hw-vram-val");
+  const hwVramBar = $("hw-vram-bar");
+
+  if (data.gpu) {
+    const usedGb = data.gpu.memoryUsedMb / 1024;
+    const totalGb = data.gpu.memoryTotalMb / 1024;
+    const vramPct = Number(data.gpu.memoryPercent || 0);
+    const gpuUtil = Number(data.gpu.utilization || 0);
+    const temp = data.gpu.temperature;
+    const shortName = data.gpu.name.replace(/^NVIDIA\s+(GeForce\s+)?/i, "");
+    const vramCls = meterLevelClass(vramPct, 80, 92);
+    const utilCls = meterLevelClass(gpuUtil, 85, 96);
+
+    if (gpuText) gpuText.textContent = `${gpuUtil}% · ${usedGb.toFixed(1)}/${totalGb.toFixed(0)}G`;
+    if (gpuBar) {
+      gpuBar.style.width = `${Math.min(100, vramPct)}%`;
+      gpuBar.className = `micro-bar-fill ${vramCls}`;
+    }
+    if (hwGpuName) {
+      hwGpuName.textContent = shortName;
+      hwGpuName.title = data.gpu.name;
+    }
+    if (hwGpuVal) hwGpuVal.textContent = `${gpuUtil}%${temp ? ` · ${temp}°C` : ""}`;
+    if (hwGpuBar) {
+      hwGpuBar.style.width = `${Math.min(100, gpuUtil)}%`;
+      hwGpuBar.className = `hw-bar-fill ${utilCls}`;
+    }
+    if (hwVramVal) hwVramVal.textContent = `${usedGb.toFixed(1)} / ${totalGb.toFixed(0)} GB`;
+    if (hwVramBar) {
+      hwVramBar.style.width = `${Math.min(100, vramPct)}%`;
+      hwVramBar.className = `hw-bar-fill ${vramCls}`;
+    }
+  } else {
+    if (gpuText) gpuText.textContent = "N/A";
+    if (gpuBar) gpuBar.style.width = "0%";
+    if (hwGpuName) hwGpuName.textContent = "No GPU";
+    if (hwGpuVal) hwGpuVal.textContent = "N/A";
+    if (hwVramVal) hwVramVal.textContent = "N/A";
+  }
+
+  // DISK
+  if (data.disk && data.disk.totalBytes > 0) {
+    const freeGb = data.disk.freeBytes / 1024 ** 3;
+    const diskPct = Number(data.disk.percent || 0);
+    const diskCls = freeGb < 10 ? "crit" : freeGb < 30 ? "warn" : "";
+
+    const diskText = $("disk-text");
+    const diskBar = $("disk-bar");
+    if (diskText) diskText.textContent = `${formatBytes(data.disk.freeBytes)}`;
+    if (diskBar) {
+      diskBar.style.width = `${Math.min(100, diskPct)}%`;
+      diskBar.className = `micro-bar-fill ${diskCls}`;
+    }
+
+    const hwDisk = $("hw-disk-val");
+    const hwDiskBar = $("hw-disk-bar");
+    if (hwDisk) hwDisk.textContent = `${formatBytes(data.disk.freeBytes)} free`;
+    if (hwDiskBar) {
+      hwDiskBar.style.width = `${Math.min(100, diskPct)}%`;
+      hwDiskBar.className = `hw-bar-fill ${diskCls}`;
+    }
+  }
+}
+
 async function pollSystem() {
   try {
     const data = await apiFetch("/api/system");
     renderComfyStatus(data.comfyui);
     renderEnvStatus(data.env);
-
-    const gpuText = $("gpu-text");
-    const gpuBar = $("gpu-bar");
-    if (data.gpu) {
-      const usedGb = (data.gpu.memoryUsedMb / 1024).toFixed(1);
-      const totalGb = (data.gpu.memoryTotalMb / 1024).toFixed(0);
-      const shortName = data.gpu.name.replace(/^NVIDIA\s+(GeForce\s+)?/i, "");
-      gpuText.textContent = `${shortName} · ${usedGb}/${totalGb}G`;
-      gpuBar.style.width = `${Math.min(100, data.gpu.memoryPercent)}%`;
-      gpuBar.className = `micro-bar-fill ${
-        data.gpu.memoryPercent > 90 ? "crit" : data.gpu.memoryPercent > 75 ? "warn" : ""
-      }`;
-    } else {
-      gpuText.textContent = "No NVIDIA GPU";
-      gpuBar.style.width = "0%";
-    }
-
-    const diskText = $("disk-text");
-    const diskBar = $("disk-bar");
-    if (data.disk && data.disk.totalBytes > 0) {
-      const freeGb = data.disk.freeBytes / 1024 ** 3;
-      diskText.textContent = `${formatBytes(data.disk.freeBytes)} free`;
-      diskBar.style.width = `${Math.min(100, data.disk.percent)}%`;
-      diskBar.className = `micro-bar-fill ${freeGb < 10 ? "crit" : freeGb < 30 ? "warn" : ""}`;
-    }
+    renderTelemetry(data);
   } catch (err) {
     console.warn("Telemetry poll failed:", err);
   }
@@ -1526,6 +1626,7 @@ function connectWebSocket() {
       switch (msg.type) {
         case "init":
           if (msg.data.comfyui) renderComfyStatus(msg.data.comfyui);
+          if (msg.data.telemetry) renderTelemetry(msg.data.telemetry);
           if (msg.data.downloads) mergeJobs(msg.data.downloads);
           if (msg.data.nodeInstalls) {
             state.nodeJobs = msg.data.nodeInstalls;
@@ -1535,6 +1636,9 @@ function connectWebSocket() {
             state.logs = msg.data.logs;
             renderAllLogs();
           }
+          break;
+        case "telemetry":
+          renderTelemetry(msg.data);
           break;
         case "log_line":
           appendLogEntry(msg.data);

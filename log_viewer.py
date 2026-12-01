@@ -42,6 +42,7 @@ from services.system_service import (
     get_disk_stats,
     get_env_status,
     get_gpu_stats,
+    get_realtime_telemetry,
     scan_installed_custom_nodes,
     scan_installed_models,
 )
@@ -51,14 +52,37 @@ from services.ws_hub import ws_hub
 BASE_DIR = Path(__file__).resolve().parent
 
 
+async def _telemetry_loop(stop_event: asyncio.Event):
+    """Push realtime CPU/RAM/GPU/Disk telemetry every 2s whenever a client is connected."""
+    while not stop_event.is_set():
+        try:
+            if ws_hub.connection_count > 0:
+                telemetry = await asyncio.to_thread(get_realtime_telemetry)
+                await ws_hub.broadcast("telemetry", telemetry)
+        except Exception as exc:
+            print(f"Telemetry broadcast error: {exc}")
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ws_hub.set_loop(asyncio.get_running_loop())
     await log_service.start()
     await comfyui_manager.start_monitor()
+    stop_telemetry = asyncio.Event()
+    telemetry_task = asyncio.create_task(_telemetry_loop(stop_telemetry))
     try:
         yield
     finally:
+        stop_telemetry.set()
+        telemetry_task.cancel()
+        try:
+            await telemetry_task
+        except asyncio.CancelledError:
+            pass
         await comfyui_manager.stop_monitor()
         await log_service.stop()
 
@@ -131,12 +155,14 @@ def _stream_output_zip() -> Iterator[bytes]:
 async def websocket_endpoint(websocket: WebSocket):
     await ws_hub.connect(websocket)
     try:
+        telemetry = await asyncio.to_thread(get_realtime_telemetry)
         await websocket.send_text(
             json.dumps(
                 {
                     "type": "init",
                     "data": {
                         "comfyui": comfyui_manager.get_status(),
+                        "telemetry": telemetry,
                         "downloads": download_manager.list_jobs(),
                         "nodeInstalls": registry_service.list_jobs(),
                         "logs": log_service.get_recent(300),
@@ -164,15 +190,16 @@ async def api_health():
 
 @app.get("/api/system")
 async def api_system(request: Request):
-    gpu = await asyncio.to_thread(get_gpu_stats)
-    disk = await asyncio.to_thread(get_disk_stats)
+    telemetry = await asyncio.to_thread(get_realtime_telemetry)
     urls = resolve_service_urls(request)
     jobs = download_manager.list_jobs()
     active_downloads = sum(1 for j in jobs if j["status"] in ("queued", "downloading"))
     return {
         "comfyui": comfyui_manager.get_status(),
-        "gpu": gpu,
-        "disk": disk,
+        "cpu": telemetry["cpu"],
+        "ram": telemetry["ram"],
+        "gpu": telemetry["gpu"],
+        "disk": telemetry["disk"],
         "urls": urls,
         "env": get_env_status(),
         "activeDownloads": active_downloads,

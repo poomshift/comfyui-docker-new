@@ -42,7 +42,19 @@
         </div>
 
         <div class="topbar-telemetry" id="telemetry-strip">
-          <div class="telemetry-item" id="gpu-telemetry" title="GPU Memory & Utilization">
+          <div class="telemetry-item" id="cpu-telemetry" title="CPU Utilization">
+            <span class="telemetry-key">CPU</span>
+            <span class="telemetry-val mono" id="cpu-text">--%</span>
+            <span class="micro-bar"><span class="micro-bar-fill" id="cpu-bar"></span></span>
+          </div>
+          <div class="telemetry-divider"></div>
+          <div class="telemetry-item" id="ram-telemetry" title="System RAM Usage">
+            <span class="telemetry-key">RAM</span>
+            <span class="telemetry-val mono" id="ram-text">--/--G</span>
+            <span class="micro-bar"><span class="micro-bar-fill" id="ram-bar"></span></span>
+          </div>
+          <div class="telemetry-divider"></div>
+          <div class="telemetry-item" id="gpu-telemetry" title="GPU Utilization & VRAM">
             <span class="telemetry-key">GPU</span>
             <span class="telemetry-val mono" id="gpu-text">Detecting...</span>
             <span class="micro-bar"><span class="micro-bar-fill" id="gpu-bar"></span></span>
@@ -50,7 +62,7 @@
           <div class="telemetry-divider"></div>
           <div class="telemetry-item" id="disk-telemetry" title="Workspace Disk Space">
             <span class="telemetry-key">DISK</span>
-            <span class="telemetry-val mono" id="disk-text">-- GB free</span>
+            <span class="telemetry-val mono" id="disk-text">-- GB</span>
             <span class="micro-bar"><span class="micro-bar-fill" id="disk-bar"></span></span>
           </div>
         </div>
@@ -160,6 +172,54 @@
           </div>
 
           <div class="rail-footer">
+            <!-- Realtime Hardware Telemetry Panel -->
+            <div class="hw-card" id="hw-monitor-card">
+              <div class="hw-head">
+                <span class="hw-title">SYSTEM MONITOR</span>
+                <span class="hw-gpu-chip mono" id="hw-gpu-name">GPU</span>
+              </div>
+
+              <div class="hw-metric">
+                <div class="hw-metric-row">
+                  <span class="hw-label">CPU</span>
+                  <span class="hw-val mono" id="hw-cpu-val">--%</span>
+                </div>
+                <div class="hw-bar"><div class="hw-bar-fill" id="hw-cpu-bar"></div></div>
+              </div>
+
+              <div class="hw-metric">
+                <div class="hw-metric-row">
+                  <span class="hw-label">RAM</span>
+                  <span class="hw-val mono" id="hw-ram-val">-- / -- GB</span>
+                </div>
+                <div class="hw-bar"><div class="hw-bar-fill" id="hw-ram-bar"></div></div>
+              </div>
+
+              <div class="hw-metric" id="hw-gpu-util-row">
+                <div class="hw-metric-row">
+                  <span class="hw-label">GPU</span>
+                  <span class="hw-val mono" id="hw-gpu-val">--%</span>
+                </div>
+                <div class="hw-bar"><div class="hw-bar-fill" id="hw-gpu-bar"></div></div>
+              </div>
+
+              <div class="hw-metric" id="hw-vram-row">
+                <div class="hw-metric-row">
+                  <span class="hw-label">VRAM</span>
+                  <span class="hw-val mono" id="hw-vram-val">-- / -- GB</span>
+                </div>
+                <div class="hw-bar"><div class="hw-bar-fill" id="hw-vram-bar"></div></div>
+              </div>
+
+              <div class="hw-metric">
+                <div class="hw-metric-row">
+                  <span class="hw-label">DISK</span>
+                  <span class="hw-val mono" id="hw-disk-val">-- GB free</span>
+                </div>
+                <div class="hw-bar"><div class="hw-bar-fill" id="hw-disk-bar"></div></div>
+              </div>
+            </div>
+
             <div class="env-card">
               <div class="env-row">
                 <span class="muted">Runtime</span>

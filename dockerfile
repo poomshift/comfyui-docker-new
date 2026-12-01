@@ -39,6 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nodejs \
     requests \
     httpx \
+    psutil \
     fastapi \
     uvicorn \
     websockets \
