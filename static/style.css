@@ -1,24 +1,25 @@
 :root {
-  --bg-canvas: #0b0c0f;
-  --bg-panel: #111318;
-  --bg-surface: #161921;
-  --bg-surface-hover: #1c202a;
-  --bg-elevated: #202531;
-  --bg-terminal: #090a0d;
+  --bg-canvas: #07090d;
+  --bg-panel: #0c1017;
+  --bg-surface: #111723;
+  --bg-surface-hover: #172031;
+  --bg-elevated: #1c2639;
+  --bg-terminal: #05070b;
 
-  --border: #232734;
-  --border-strong: #32384a;
+  --border: #1d2638;
+  --border-strong: #2b3852;
 
-  --text-primary: #eef0f6;
-  --text-secondary: #9aa2b6;
-  --text-muted: #687086;
+  --text-primary: #eef3fb;
+  --text-secondary: #97a6c2;
+  --text-muted: #647491;
 
-  /* Signal Amber workstation accent — deliberate, tactile, high contrast */
-  --accent: #e8a838;
-  --accent-hover: #f3bc54;
-  --accent-ink: #0b0c0f;
-  --accent-soft: rgba(232, 168, 56, 0.13);
-  --accent-border: rgba(232, 168, 56, 0.45);
+  /* Precision Cobalt Blue on Deep Obsidian Black — matches PromptAlchemist brand */
+  --accent: #2f81f7;
+  --accent-bright: #58a6ff;
+  --accent-hover: #4791ff;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(47, 129, 247, 0.14);
+  --accent-border: rgba(56, 139, 253, 0.48);
 
   --emerald: #22c55e;
   --emerald-soft: rgba(34, 197, 94, 0.13);
@@ -66,7 +67,7 @@ body {
 }
 
 body {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-image: radial-gradient(rgba(88, 166, 255, 0.045) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
@@ -80,7 +81,7 @@ body {
 }
 
 .accent {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .success {
@@ -102,12 +103,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #272c3a;
+  background: #1f2b40;
   border-radius: 99px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a4154;
+  background: #314364;
 }
 
 /* ==================== SHELL ==================== */
@@ -124,7 +125,7 @@ body {
   z-index: 40;
   height: var(--topbar-h);
   padding: 0 18px;
-  background: rgba(17, 19, 24, 0.94);
+  background: rgba(12, 16, 23, 0.94);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -161,7 +162,7 @@ body {
   border-radius: 7px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .brand-version {
@@ -208,7 +209,7 @@ body {
 .status-pill.is-starting .status-led,
 .status-pill.is-installing .status-led,
 .status-pill.is-restarting .status-led {
-  background: var(--accent);
+  background: var(--cyan);
   animation: pulse-led 1.4s ease-in-out infinite;
 }
 
@@ -359,7 +360,7 @@ body {
 
 .btn-surface:hover:not(:disabled) {
   background: var(--bg-surface-hover);
-  border-color: #434b63;
+  border-color: #3a4c6e;
 }
 
 .btn-ghost {
@@ -547,7 +548,7 @@ body {
 }
 
 .nav-item.active svg {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .nav-badge {
@@ -561,7 +562,7 @@ body {
 
 .nav-badge.is-active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-bright);
   border: 1px solid var(--accent-border);
 }
 
@@ -593,7 +594,7 @@ body {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--accent);
+  color: var(--accent-bright);
   margin-bottom: 6px;
 }
 
@@ -653,7 +654,7 @@ body {
 
 .rail-course-link:hover {
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 /* ==================== MAIN CANVAS ==================== */
@@ -916,7 +917,7 @@ input[type="search"] {
 .cat-pill.active {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
   font-weight: 600;
 }
 
@@ -958,7 +959,7 @@ input[type="search"] {
 .tpl-thumb {
   position: relative;
   aspect-ratio: 16 / 10;
-  background: #0f1218;
+  background: #080c14;
   overflow: hidden;
   border-bottom: 1px solid var(--border);
 }
@@ -983,7 +984,7 @@ input[type="search"] {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: linear-gradient(145deg, #131722 0%, #0d1017 100%);
+  background: linear-gradient(145deg, #0e1626 0%, #070a12 100%);
   color: var(--text-muted);
   padding: 16px;
   text-align: center;
@@ -993,7 +994,7 @@ input[type="search"] {
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .tpl-thumb-fallback .fallback-model {
@@ -1121,7 +1122,7 @@ input[type="search"] {
 
 .tag-pill.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .tag-pill.emerald {
@@ -1154,7 +1155,7 @@ input[type="search"] {
 
 .tpl-inspect-btn:hover {
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
   background: var(--accent-soft);
 }
 
@@ -1193,7 +1194,7 @@ input[type="search"] {
   max-width: 1160px;
   margin: 0 auto;
   border-radius: var(--radius-lg);
-  background: rgba(17, 19, 24, 0.97);
+  background: rgba(12, 16, 23, 0.97);
   backdrop-filter: blur(12px);
   border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-dock);
@@ -1241,7 +1242,7 @@ input[type="search"] {
   border-radius: 5px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
   font-size: 12px;
   font-weight: 600;
 }
@@ -1382,7 +1383,7 @@ input[type="search"] {
 }
 
 .seg-tab.active .seg-hint {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .seg-hint {
@@ -1878,7 +1879,7 @@ input[type="search"] {
 }
 
 .node-card a:hover {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 /* ==================== REALTIME LOG TERMINAL ==================== */
@@ -1912,7 +1913,7 @@ input[type="search"] {
 .pill-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-bright);
   font-weight: 600;
 }
 
@@ -2013,7 +2014,7 @@ input[type="search"] {
 
 .modal-eyebrow {
   font-size: 11px;
-  color: var(--accent);
+  color: var(--accent-bright);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   margin-bottom: 3px;
