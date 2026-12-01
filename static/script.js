@@ -836,6 +836,7 @@ function renderTemplateGrid() {
                 <div class="tpl-card-actions">
                   <button type="button" class="tpl-inspect-btn" data-edit-pack="${escapeHtml(tpl.customPackId)}" title="แก้ไขชุดโมเดลนี้">Edit</button>
                   <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}" title="ดูรายชื่อไฟล์และดาวน์โหลด">Files</button>
+                  <button type="button" class="tpl-delete-btn" data-delete-pack="${escapeHtml(tpl.customPackId)}" title="ลบชุดโมเดลนี้">Delete</button>
                 </div>
               </div>
             </div>
@@ -2476,6 +2477,34 @@ function bindEvents() {
     if (editPackBtn) {
       e.stopPropagation();
       openCustomPackModal(editPackBtn.dataset.editPack);
+      return;
+    }
+    const delPackBtn = e.target.closest("[data-delete-pack]");
+    if (delPackBtn) {
+      e.stopPropagation();
+      if (!delPackBtn.classList.contains("confirming")) {
+        delPackBtn.classList.add("confirming");
+        delPackBtn.textContent = "Confirm?";
+        setTimeout(() => {
+          if (delPackBtn.isConnected) {
+            delPackBtn.classList.remove("confirming");
+            delPackBtn.textContent = "Delete";
+          }
+        }, 3500);
+        return;
+      }
+      const packId = delPackBtn.dataset.deletePack;
+      const pack = state.customPacks.find((p) => p.id === packId);
+      state.customPacks = state.customPacks.filter((p) => p.id !== packId);
+      state.selectedTemplates.delete(`custom:${packId}`);
+      if (state.activeCategory === "custom-packs" && state.customPacks.length === 0) {
+        state.activeCategory = "all";
+      }
+      saveCustomPacksToStorage();
+      renderCategories();
+      renderTemplateGrid();
+      updateSelectionDock();
+      toast(`ลบชุดโมเดล "${pack?.title || ""}" แล้ว`);
       return;
     }
     const openLink = e.target.closest("[data-open-tpl]");

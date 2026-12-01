@@ -1442,6 +1442,29 @@ input[type="search"] {
   color: var(--accent-ink);
 }
 
+.tpl-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.tpl-delete-btn:hover,
+.tpl-delete-btn.confirming {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--danger);
+}
+
 .load-more-wrap {
   display: flex;
   justify-content: center;
