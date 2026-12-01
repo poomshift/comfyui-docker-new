@@ -51,7 +51,10 @@ def verify_password(candidate: str) -> bool:
     expected = get_configured_password()
     if not expected:
         return True
-    return hmac.compare_digest(candidate or "", expected)
+    return hmac.compare_digest(
+        (candidate or "").encode("utf-8"),
+        expected.encode("utf-8"),
+    )
 
 
 def create_session_token(ttl_seconds: int = SESSION_TTL_SECONDS) -> str:
@@ -74,7 +77,7 @@ def verify_session_token(token: Optional[str]) -> bool:
         return False
     payload = f"{expires_str}.{nonce}"
     expected_sig = hmac.new(_get_signing_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(provided_sig, expected_sig)
+    return hmac.compare_digest(provided_sig.encode("utf-8"), expected_sig.encode("utf-8"))
 
 
 def sanitize_next_url(next_url: Optional[str]) -> str:
