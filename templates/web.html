@@ -299,12 +299,21 @@
                     />
                   </div>
                   <div class="field-group key-field">
-                    <label for="civitai-key">
-                      API Key
-                      <span class="label-note" id="civitai-key-note">(ไม่บังคับ)</span>
-                    </label>
+                    <div class="label-row">
+                      <label for="civitai-key">
+                        API Key
+                        <span class="label-note accent" id="civitai-key-note">(จำเป็น)</span>
+                      </label>
+                      <a
+                        href="https://civitai.com/user/account/security"
+                        target="_blank"
+                        rel="noopener"
+                        class="key-help-link"
+                        title="เปิดหน้าสร้าง Civitai API Key"
+                      >รับ API Key ↗</a>
+                    </div>
                     <div class="input-with-btn">
-                      <input type="password" id="civitai-key" placeholder="หรือตั้ง CIVITAI_API_KEY ใน env" autocomplete="off" />
+                      <input type="password" id="civitai-key" placeholder="วาง Civitai API Key (หรือตั้ง CIVITAI_API_KEY)" autocomplete="off" />
                       <button type="button" class="input-eye" data-toggle-pw="civitai-key" title="แสดง/ซ่อน">👁</button>
                     </div>
                     <div class="key-controls">

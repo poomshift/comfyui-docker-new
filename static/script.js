@@ -51,6 +51,7 @@ const state = {
   autoScroll: true,
   // System
   comfyStatus: null,
+  envStatus: BOOT.envStatus || {},
   ws: null,
   wsReconnectAttempt: 0,
 };
@@ -223,8 +224,41 @@ function renderComfyStatus(status) {
   }
 }
 
+function hasCivitaiAuth() {
+  return Boolean(($("civitai-key")?.value || "").trim() || state.envStatus?.hasCivitaiKey);
+}
+
+function updateCivitaiDownloadGuards() {
+  const ready = hasCivitaiAuth();
+  const directBtn = $("btn-civitai-direct");
+  if (directBtn) {
+    directBtn.disabled = !ready;
+    directBtn.title = ready ? "" : "กรุณาใส่ Civitai API Key ก่อนดาวน์โหลด";
+  }
+  const noteEl = $("civitai-key-note");
+  if (noteEl) {
+    if (state.envStatus?.hasCivitaiKey && !($("civitai-key")?.value || "").trim()) {
+      noteEl.textContent = "(ENV SET)";
+      noteEl.className = "label-note success";
+    } else {
+      noteEl.textContent = "(จำเป็น)";
+      noteEl.className = "label-note accent";
+    }
+  }
+  document.querySelectorAll("[data-civitai-dl]").forEach((btn) => {
+    btn.disabled = !ready;
+    btn.title = ready ? "" : "กรุณาใส่ Civitai API Key ก่อนดาวน์โหลด";
+    if (!ready) {
+      btn.textContent = "ต้องใส่ API Key";
+    } else {
+      btn.textContent = btn.dataset.installed === "1" ? "Re-download" : "Download";
+    }
+  });
+}
+
 function renderEnvStatus(env) {
   if (!env) return;
+  state.envStatus = env;
   const hfEl = $("env-hf-status");
   const civEl = $("env-civitai-status");
   const xetEl = $("env-xet-status");
@@ -241,6 +275,7 @@ function renderEnvStatus(env) {
     xetEl.textContent = env.useHfXet ? "ON" : "OFF";
     xetEl.className = `mono ${env.useHfXet ? "accent" : "muted"}`;
   }
+  updateCivitaiDownloadGuards();
 }
 
 function meterLevelClass(percent, warnAt = 75, critAt = 90) {
@@ -1123,7 +1158,7 @@ function renderCivitaiVersionFiles(versionId) {
           </div>
         </div>
         <div class="file-row-right">
-          <button type="button" class="btn btn-primary sm" data-civitai-dl="${idx}">
+          <button type="button" class="btn btn-primary sm" data-civitai-dl="${idx}" data-installed="${f.installed ? "1" : "0"}">
             ${f.installed ? "Re-download" : "Download"}
           </button>
         </div>
@@ -1132,8 +1167,15 @@ function renderCivitaiVersionFiles(versionId) {
     )
     .join("");
 
+  updateCivitaiDownloadGuards();
+
   list.querySelectorAll("[data-civitai-dl]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (!hasCivitaiAuth()) {
+        toast("กรุณาใส่ Civitai API Key ก่อนดาวน์โหลดครับ", "error");
+        $("civitai-key")?.focus();
+        return;
+      }
       const f = ver.files[Number(btn.dataset.civitaiDl)];
       const folder = $("civitai-folder-select").value;
       const apiKey = $("civitai-key").value.trim() || null;
@@ -1159,13 +1201,18 @@ function renderCivitaiVersionFiles(versionId) {
       } catch (err) {
         toast(`ดาวน์โหลดไม่สำเร็จ: ${err.message}`, "error");
       } finally {
-        btn.disabled = false;
+        updateCivitaiDownloadGuards();
       }
     });
   });
 }
 
 async function handleCivitaiDirectDownload() {
+  if (!hasCivitaiAuth()) {
+    toast("กรุณาใส่ Civitai API Key ก่อนดาวน์โหลดครับ", "error");
+    $("civitai-key")?.focus();
+    return;
+  }
   const url = $("civitai-input").value.trim();
   const folder = $("civitai-direct-folder").value;
   const filename = $("civitai-direct-filename").value.trim() || null;
@@ -2129,6 +2176,8 @@ function bindEvents() {
 
   // Civitai & HF forms
   $("civitai-inspect-form").addEventListener("submit", handleCivitaiInspect);
+  $("civitai-key").addEventListener("input", updateCivitaiDownloadGuards);
+  $("btn-civitai-clear-key").addEventListener("click", updateCivitaiDownloadGuards);
   $("civitai-version-select").addEventListener("change", (e) => renderCivitaiVersionFiles(e.target.value));
   $("btn-civitai-direct").addEventListener("click", handleCivitaiDirectDownload);
 

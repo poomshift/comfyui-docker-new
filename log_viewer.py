@@ -281,8 +281,11 @@ async def api_downloads_enqueue(body: EnqueueDownloadsRequest):
     if not body.items:
         raise HTTPException(status_code=400, detail="At least one download item is required")
     items = [item.model_dump() for item in body.items]
-    jobs = await download_manager.enqueue_items(items)
-    return {"jobs": jobs}
+    try:
+        jobs = await download_manager.enqueue_items(items)
+        return {"jobs": jobs}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/downloads/{job_id}/cancel")

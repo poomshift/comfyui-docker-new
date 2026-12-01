@@ -191,6 +191,10 @@ class DownloadManager:
             api_key = (item.get("api_key") or "").strip() or None
             workflow_name = item.get("workflow_name") or item.get("workflowName")
 
+            if source == "civitai" or "civitai.com" in raw_url.lower():
+                if not _get_civitai_key(api_key):
+                    raise ValueError("กรุณาใส่ Civitai API Key ก่อนดาวน์โหลด (หรือตั้งค่า CIVITAI_API_KEY ใน env)")
+
             # Avoid duplicate active download for the same destination
             existing_active = next(
                 (

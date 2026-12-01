@@ -1586,6 +1586,31 @@ input[type="search"] {
   color: var(--text-secondary);
 }
 
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.key-help-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-bright);
+  text-decoration: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.key-help-link:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
 .label-note {
   font-weight: 400;
   color: var(--text-muted);
