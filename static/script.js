@@ -660,12 +660,57 @@ async function openTemplateModal(name) {
   }
 }
 
+function syncRememberedKey(storageKey, inputId, checkboxId) {
+  const val = $(inputId)?.value.trim() || "";
+  const remember = Boolean($(checkboxId)?.checked);
+  if (remember && val) {
+    localStorage.setItem(storageKey, val);
+  } else {
+    localStorage.removeItem(storageKey);
+  }
+}
+
+function setupKeyStorageControl(storageKey, inputId, checkboxId, clearBtnId, label) {
+  const inputEl = $(inputId);
+  const checkEl = $(checkboxId);
+  const clearBtn = $(clearBtnId);
+  if (!inputEl || !checkEl || !clearBtn) return;
+
+  const saved = localStorage.getItem(storageKey);
+  if (saved) {
+    inputEl.value = saved;
+    checkEl.checked = true;
+  }
+
+  checkEl.addEventListener("change", () => {
+    syncRememberedKey(storageKey, inputId, checkboxId);
+    if (checkEl.checked && inputEl.value.trim()) {
+      toast(`บันทึก ${label} ในเบราว์เซอร์นี้แล้ว`, "accent");
+    } else if (!checkEl.checked) {
+      toast(`ยกเลิกการจำ ${label} ในเบราว์เซอร์นี้แล้ว`);
+    }
+  });
+
+  inputEl.addEventListener("input", () => {
+    if (checkEl.checked) {
+      syncRememberedKey(storageKey, inputId, checkboxId);
+    }
+  });
+
+  clearBtn.addEventListener("click", () => {
+    inputEl.value = "";
+    checkEl.checked = false;
+    localStorage.removeItem(storageKey);
+    toast(`ล้าง ${label} เรียบร้อยแล้ว`);
+  });
+}
+
 /* ==================== CIVITAI & HUGGING FACE DOWNLOADERS ==================== */
 async function handleCivitaiInspect(e) {
   e.preventDefault();
   const inputVal = $("civitai-input").value.trim();
   const apiKey = $("civitai-key").value.trim();
-  if (apiKey) localStorage.setItem("civitai_api_key", apiKey);
+  syncRememberedKey("civitai_api_key", "civitai-key", "civitai-remember");
 
   const feedback = $("civitai-feedback");
   const resultBox = $("civitai-result");
@@ -838,7 +883,7 @@ async function handleHfInspect(e) {
   e.preventDefault();
   const inputVal = $("hf-input").value.trim();
   const token = $("hf-token").value.trim();
-  if (token) localStorage.setItem("hf_token", token);
+  syncRememberedKey("hf_token", "hf-token", "hf-remember");
 
   const feedback = $("hf-feedback");
   const resultBox = $("hf-result");
@@ -1933,11 +1978,9 @@ function bindEvents() {
 }
 
 function init() {
-  // Restore saved API keys from localStorage
-  const savedCivitai = localStorage.getItem("civitai_api_key");
-  if (savedCivitai) $("civitai-key").value = savedCivitai;
-  const savedHf = localStorage.getItem("hf_token");
-  if (savedHf) $("hf-token").value = savedHf;
+  // Opt-in key storage with Clear button (unchecked by default)
+  setupKeyStorageControl("civitai_api_key", "civitai-key", "civitai-remember", "btn-civitai-clear-key", "Civitai API Key");
+  setupKeyStorageControl("hf_token", "hf-token", "hf-remember", "btn-hf-clear-key", "HF Access Token");
 
   populateDirectorySelect($("civitai-direct-folder"), "loras");
   renderEnvStatus(BOOT.envStatus);
