@@ -17,9 +17,82 @@ from services.config import (
 )
 
 GITHUB_TEMPLATES_RAW = "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/main/templates"
+COURSE_MINIMAX_CONFIG_URL = "https://raw.githubusercontent.com/poomshift/comfyui-docker-new/main/model_config_minimax_h3.json"
 INDEX_CACHE_TTL = 6 * 3600  # 6 hours
 
 _IMAGE_SUBTYPES = {"webp", "png", "jpg", "jpeg", "gif", "avif"}
+
+# Fallback model list for the pinned Minimax H3 course preset if GitHub is unreachable
+_COURSE_MINIMAX_H3_FALLBACK: Dict[str, List[str]] = {
+    "vae": [
+        "https://huggingface.co/Kijai/MiniMax-H3-experimental/resolve/main/minimax_h3_video_vae_int8_convrot.safetensors",
+        "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+    ],
+    "diffusion_models": [
+        "https://huggingface.co/smhfacct/Minimax-H3-fl2va-ref2va-hybrid-models/resolve/main/minimax_h3_hybrid_fl2va_ref2va_b20-49-int8.safetensors",
+    ],
+    "text_encoders": [
+        "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    ],
+    "loras": [
+        "https://huggingface.co/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_fl2v_turbo_4step_v1.1_768p_comfyui_bf16.safetensors",
+        "https://huggingface.co/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors",
+        "https://huggingface.co/Kijai/MiniMax-H3_comfy/resolve/main/loras/minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors",
+        "https://huggingface.co/fal/MiniMax-H3-Realism-People-LoRA/resolve/main/h3-realism-people-t2v-i2v-r2v.safetensors",
+        "https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA/resolve/main/h3_character_swap_v1.5.safetensors",
+    ],
+    "latent_upscale_models": [
+        "https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/resolve/main/minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+    ],
+}
+
+_PINNED_PRESETS: List[Dict[str, Any]] = [
+    {
+        "name": "course_minimax_h3",
+        "title": "Minimax H3 (ComfyUI for AI Video Course)",
+        "description": "สำหรับใช้เรียนในคอร์ส",
+        "categoryId": "video",
+        "categoryTitle": "Course",
+        "categoryGroup": "Featured",
+        "type": "video",
+        "tags": ["MiniMax H3", "AI Video Course", "10 Models"],
+        "models": ["MiniMax H3", "Course Pack"],
+        "sizeBytes": 0,
+        "vramBytes": None,
+        "usage": 9999999,
+        "date": "2026-12-01",
+        "thumbnailUrl": f"{GITHUB_TEMPLATES_RAW}/video_minimax_h3_i2v-1.webp",
+        "tutorialUrl": "https://www.alchemistskill.com/courses/comfyui-for-ai-video",
+        "pinned": True,
+        "isPreset": True,
+        "configUrl": COURSE_MINIMAX_CONFIG_URL,
+    }
+]
+
+
+def _extract_models_from_category_config(config_data: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Convert {category: [url, ...]} model_config JSON into standard model entries."""
+    extracted: List[Dict[str, str]] = []
+    seen = set()
+    for category, urls in (config_data or {}).items():
+        if not isinstance(urls, list):
+            continue
+        directory = normalize_model_directory(str(category))
+        for raw_url in urls:
+            if not isinstance(raw_url, str):
+                continue
+            url = raw_url.strip()
+            if not url.startswith(("http://", "https://")):
+                continue
+            filename = Path(unquote(urlparse(url).path)).name
+            if not filename:
+                continue
+            key = (directory, filename.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            extracted.append({"name": filename, "url": url, "directory": directory})
+    return extracted
 
 
 def _find_local_templates_dir() -> Optional[Path]:
@@ -237,6 +310,13 @@ class TemplateCatalogService:
 
         # Default sort: popularity desc, then newest
         templates.sort(key=lambda item: (item["usage"], item["date"]), reverse=True)
+
+        # Prepend pinned featured course presets at the very top
+        for preset in reversed(_PINNED_PRESETS):
+            entry = dict(preset)
+            by_name[entry["name"]] = entry
+            templates.insert(0, entry)
+
         self._catalog_by_name = by_name
 
         return {
@@ -250,6 +330,17 @@ class TemplateCatalogService:
         safe_name = re.sub(r"[^a-zA-Z0-9._-]", "", name)
         if not safe_name:
             return None
+
+        # Special handling for pinned course presets backed by model_config_*.json
+        preset = next((p for p in _PINNED_PRESETS if p["name"] == safe_name), None)
+        if preset:
+            try:
+                resp = await client.get(preset["configUrl"])
+                resp.raise_for_status()
+                return {"__category_config__": resp.json()}
+            except Exception as exc:
+                print(f"Failed fetching preset config '{safe_name}', using embedded fallback: {exc}")
+                return {"__category_config__": _COURSE_MINIMAX_H3_FALLBACK}
 
         if safe_name in self._workflow_json_mem:
             return self._workflow_json_mem[safe_name]
@@ -334,7 +425,10 @@ class TemplateCatalogService:
                 )
                 continue
 
-            models = _extract_models_from_workflow_json(wf_json)
+            if "__category_config__" in wf_json:
+                models = _extract_models_from_category_config(wf_json["__category_config__"])
+            else:
+                models = _extract_models_from_workflow_json(wf_json)
             wf_installed = 0
 
             for m in models:

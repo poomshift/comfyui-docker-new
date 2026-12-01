@@ -97,6 +97,10 @@ function formatCompactNum(num) {
 
 function buildComfyTemplateUrl(templateName) {
   const base = (BOOT.proxyUrl || "http://localhost:8188").replace(/\/+$/, "");
+  const tpl = state.templates.find((t) => t.name === templateName);
+  if (tpl?.isPreset) {
+    return base;
+  }
   return `${base}/?template=${encodeURIComponent(templateName)}`;
 }
 
@@ -759,25 +763,26 @@ function getFilteredTemplates() {
     });
 
   const filteredCustom = filterList(customAsTemplates);
-  const filteredOfficial = filterList(state.templates);
+  const pinnedOfficial = filterList(state.templates.filter((t) => t.pinned));
+  const regularOfficial = filterList(state.templates.filter((t) => !t.pinned));
 
   switch (state.sortBy) {
     case "newest":
-      filteredOfficial.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      regularOfficial.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
       break;
     case "size_asc":
-      filteredOfficial.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
+      regularOfficial.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
       break;
     case "size_desc":
-      filteredOfficial.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+      regularOfficial.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
       break;
     case "name":
-      filteredOfficial.sort((a, b) => a.title.localeCompare(b.title));
+      regularOfficial.sort((a, b) => a.title.localeCompare(b.title));
       break;
     default:
-      filteredOfficial.sort((a, b) => (b.usage || 0) - (a.usage || 0));
+      regularOfficial.sort((a, b) => (b.usage || 0) - (a.usage || 0));
   }
-  return [...filteredCustom, ...filteredOfficial];
+  return [...pinnedOfficial, ...filteredCustom, ...regularOfficial];
 }
 
 function renderTemplateGrid() {
@@ -849,20 +854,20 @@ function renderTemplateGrid() {
         .map((m) => `<span class="tag-pill">${escapeHtml(m)}</span>`)
         .join("");
 
-      const sizeText = tpl.sizeBytes > 0 ? formatBytes(tpl.sizeBytes) : "Auto";
+      const sizeText = tpl.isPreset ? "10 models" : tpl.sizeBytes > 0 ? `~${formatBytes(tpl.sizeBytes)}` : "Auto";
       const thumbHtml = tpl.thumbnailUrl
         ? `<img src="${escapeHtml(tpl.thumbnailUrl)}" alt="${escapeHtml(tpl.title)}" loading="lazy" data-fallback-cat="${escapeHtml(tpl.categoryTitle)}" data-fallback-model="${escapeHtml((tpl.models || [])[0] || tpl.title)}" />`
         : `<div class="tpl-thumb-fallback"><span class="fallback-type mono">${escapeHtml(tpl.categoryTitle)}</span><span class="fallback-model">${escapeHtml((tpl.models || [])[0] || tpl.title)}</span></div>`;
 
       return `
-        <article class="tpl-card ${isSelected ? "selected" : ""}" data-tpl="${escapeHtml(tpl.name)}">
+        <article class="tpl-card ${tpl.pinned ? "is-pinned" : ""} ${isSelected ? "selected" : ""}" data-tpl="${escapeHtml(tpl.name)}">
           <div class="tpl-thumb">
             ${thumbHtml}
-            <span class="tpl-cat-badge">${escapeHtml(tpl.categoryTitle)}</span>
+            <span class="tpl-cat-badge ${tpl.pinned ? "tpl-star-badge" : ""}">${tpl.pinned ? "★ " : ""}${escapeHtml(tpl.categoryTitle)}</span>
             <span class="tpl-check" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
             </span>
-            <span class="tpl-size-badge mono">~${escapeHtml(sizeText)}</span>
+            <span class="tpl-size-badge mono">${escapeHtml(sizeText)}</span>
           </div>
           <div class="tpl-body">
             <h3 class="tpl-title" title="${escapeHtml(tpl.title)}">${escapeHtml(tpl.title)}</h3>
@@ -871,7 +876,7 @@ function renderTemplateGrid() {
               <div class="tpl-tags">${modelChips}</div>
               <div class="tpl-card-actions">
                 <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}" title="ดูรายชื่อไฟล์โมเดลที่ต้องใช้">Files</button>
-                <a href="${escapeHtml(buildComfyTemplateUrl(tpl.name))}" target="_blank" rel="noopener" class="tpl-open-btn" data-open-tpl="${escapeHtml(tpl.name)}" title="เปิด Workflow นี้ใน ComfyUI ทันที">Open ↗</a>
+                <a href="${escapeHtml(buildComfyTemplateUrl(tpl.name))}" target="_blank" rel="noopener" class="tpl-open-btn" data-open-tpl="${escapeHtml(tpl.name)}" title="เปิด ComfyUI">Open ↗</a>
               </div>
             </div>
           </div>

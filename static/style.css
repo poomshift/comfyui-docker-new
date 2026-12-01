@@ -1012,6 +1012,27 @@ input[type="search"] {
   transform: translateY(-2px);
 }
 
+.tpl-card.is-pinned {
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.2);
+}
+
+.tpl-card.is-pinned:hover {
+  border-color: rgba(251, 191, 36, 0.8);
+}
+
+.tpl-card.is-pinned.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.tpl-star-badge {
+  background: rgba(245, 158, 11, 0.92) !important;
+  border-color: rgba(251, 191, 36, 0.95) !important;
+  color: #0b0c0f !important;
+  font-weight: 700 !important;
+}
+
 .tpl-card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent), 0 10px 26px rgba(0, 0, 0, 0.35);
