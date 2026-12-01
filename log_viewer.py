@@ -19,6 +19,7 @@ from dto.downloadRequest import (
     DeleteModelRequest,
     EnqueueDownloadsRequest,
     InspectRequest,
+    RegistryInstallRequest,
     TemplateResolveRequest,
 )
 from services.comfyui_manager import comfyui_manager
@@ -35,6 +36,7 @@ from services.download_manager import (
     inspect_huggingface,
 )
 from services.log_service import log_service
+from services.registry_service import registry_service
 from services.system_service import (
     delete_installed_model,
     get_disk_stats,
@@ -136,6 +138,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     "data": {
                         "comfyui": comfyui_manager.get_status(),
                         "downloads": download_manager.list_jobs(),
+                        "nodeInstalls": registry_service.list_jobs(),
                         "logs": log_service.get_recent(300),
                     },
                 },
@@ -301,6 +304,63 @@ async def api_models_delete(body: DeleteModelRequest):
 @app.get("/api/custom-nodes")
 async def api_custom_nodes():
     return {"nodes": await asyncio.to_thread(scan_installed_custom_nodes)}
+
+
+# -------------------- Comfy Registry Custom Node Installer --------------------
+
+
+@app.get("/api/registry/search")
+async def api_registry_search(
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=24, ge=1, le=50),
+    sort: str = Query(default="downloads"),
+    mode: str = Query(default="pack"),
+):
+    try:
+        return await registry_service.search_nodes(
+            query=q,
+            page=page,
+            limit=limit,
+            sort=sort,
+            search_mode=mode,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Comfy Registry lookup failed: {exc}")
+
+
+@app.get("/api/registry/jobs")
+async def api_registry_jobs():
+    return {"jobs": registry_service.list_jobs()}
+
+
+@app.post("/api/registry/install")
+async def api_registry_install(body: RegistryInstallRequest):
+    try:
+        job = await registry_service.install_node(
+            node_id=body.node_id,
+            repository=body.repository,
+            name=body.name,
+            force=body.force,
+        )
+        return {"job": job}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/registry/nodes/{folder_name}")
+async def api_registry_uninstall(folder_name: str):
+    try:
+        result = await asyncio.to_thread(registry_service.uninstall_node, folder_name)
+        log_service.append_log(f"Removed custom node: {folder_name}", prefix="Registry")
+        await ws_hub.broadcast("nodes_changed", {"removed": folder_name})
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.get("/api/logs")

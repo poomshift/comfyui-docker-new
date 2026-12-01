@@ -32,3 +32,10 @@ class EnqueueDownloadsRequest(BaseModel):
 
 class DeleteModelRequest(BaseModel):
     relative_path: str
+
+
+class RegistryInstallRequest(BaseModel):
+    node_id: Optional[str] = None
+    repository: Optional[str] = None
+    name: Optional[str] = None
+    force: bool = False

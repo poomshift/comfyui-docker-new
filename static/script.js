@@ -26,6 +26,16 @@ const state = {
   hfData: null,
   hfSelectedPaths: new Set(),
   hfFolderOverrides: {},
+  // Comfy Registry
+  registryNodes: [],
+  registryQuery: "",
+  registryMode: "pack",
+  registrySort: "downloads",
+  registryPage: 1,
+  registryTotalPages: 1,
+  registryTotal: 0,
+  registryLoaded: false,
+  nodeJobs: [],
   // Queue
   jobs: [],
   // Library
@@ -71,6 +81,13 @@ function formatEta(seconds) {
   if (m < 60) return `${m}m ${String(s).padStart(2, "0")}s`;
   const h = Math.floor(m / 60);
   return `${h}h ${m % 60}m`;
+}
+
+function formatCompactNum(num) {
+  if (!num || num <= 0) return "0";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return String(num);
 }
 
 function buildComfyTemplateUrl(templateName) {
@@ -153,6 +170,8 @@ function switchView(viewName) {
 
   if (viewName === "library") {
     loadLibrary();
+  } else if (viewName === "registry" && !state.registryLoaded) {
+    loadRegistryNodes();
   } else if (viewName === "logs" && state.autoScroll) {
     scrollTerminalToBottom();
   }
@@ -981,6 +1000,193 @@ async function enqueueHfSelected() {
   }
 }
 
+/* ==================== COMFY REGISTRY ==================== */
+async function loadRegistryNodes(page = 1) {
+  state.registryPage = page;
+  state.registryLoaded = true;
+  const grid = $("registry-grid");
+  grid.innerHTML = Array.from({ length: 6 }, () => `<div class="skeleton-card" style="height:190px;"></div>`).join("");
+
+  const params = new URLSearchParams({
+    q: state.registryQuery,
+    page: String(page),
+    limit: "24",
+    sort: state.registrySort,
+    mode: state.registryMode,
+  });
+
+  try {
+    const data = await apiFetch(`/api/registry/search?${params.toString()}`);
+    state.registryNodes = data.nodes || [];
+    state.registryPage = data.page || 1;
+    state.registryTotalPages = data.totalPages || 1;
+    state.registryTotal = data.total || state.registryNodes.length;
+
+    const infoEl = $("registry-result-info");
+    if (data.mode === "featured") {
+      infoEl.textContent = `Featured Popular Packs (${state.registryNodes.length}) · ค้นหาเพื่อดูทั้งหมดใน registry.comfy.org`;
+    } else {
+      infoEl.textContent = `พบ ${formatCompactNum(state.registryTotal)} packs สำหรับ "${state.registryQuery}" (หน้า ${state.registryPage}/${state.registryTotalPages})`;
+    }
+
+    renderRegistryGrid();
+  } catch (err) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>ไม่สามารถเชื่อมต่อ Comfy Registry ได้</strong><span>${escapeHtml(err.message)}</span></div>`;
+    $("registry-pagination").hidden = true;
+  }
+}
+
+function getActiveNodeJob(node) {
+  return state.nodeJobs.find(
+    (j) =>
+      (j.nodeId === node.id || j.folderName.toLowerCase() === (node.folderName || "").toLowerCase()) &&
+      (j.status === "queued" || j.status === "installing")
+  );
+}
+
+function renderRegistryJobs() {
+  const active = state.nodeJobs.filter((j) => j.status === "queued" || j.status === "installing");
+  const navBadge = $("nav-count-registry");
+  if (navBadge) {
+    navBadge.hidden = active.length === 0;
+    navBadge.textContent = String(active.length);
+    navBadge.classList.toggle("is-active", active.length > 0);
+  }
+
+  const wrap = $("registry-jobs-wrap");
+  if (!wrap) return;
+  const recent = state.nodeJobs.slice(0, 4);
+  if (!recent.length) {
+    wrap.hidden = true;
+    return;
+  }
+
+  wrap.hidden = false;
+  wrap.innerHTML = recent
+    .map((j) => {
+      const pillCls =
+        j.status === "completed" ? "emerald" : j.status === "failed" ? "danger" : "accent";
+      return `
+        <div class="reg-job-bar status-${escapeHtml(j.status)}">
+          <div class="reg-job-left">
+            <span class="tag-pill ${pillCls}">${escapeHtml(j.status.toUpperCase())}</span>
+            <strong class="mono">${escapeHtml(j.name)}</strong>
+            <span class="muted">${escapeHtml(j.step || "")}</span>
+            ${j.error ? `<span class="danger mono">${escapeHtml(j.error)}</span>` : ""}
+          </div>
+          <button type="button" class="btn btn-ghost sm" data-jump-logs="1">View Logs</button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderRegistryGrid() {
+  const grid = $("registry-grid");
+  if (!state.registryNodes.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>ไม่พบ Custom Node ที่ค้นหา</strong><span>ลองเปลี่ยนคำค้นหา หรือวางลิงก์ GitHub ด้านบนเพื่อติดตั้งโดยตรง</span></div>`;
+    $("registry-pagination").hidden = true;
+    return;
+  }
+
+  grid.innerHTML = state.registryNodes
+    .map((n) => {
+      const activeJob = getActiveNodeJob(n);
+      const initials = (n.name || n.id || "CN").replace(/^ComfyUI[-_\s]*/i, "").slice(0, 2).toUpperCase();
+      const iconHtml = n.icon
+        ? `<img src="${escapeHtml(n.icon)}" alt="" loading="lazy" onerror="this.parentElement.textContent='${escapeHtml(initials)}'" />`
+        : escapeHtml(initials);
+
+      let actionHtml = "";
+      if (activeJob) {
+        actionHtml = `<span class="tag-pill accent">${escapeHtml(activeJob.step || "Installing...")}</span>`;
+      } else if (n.installed) {
+        actionHtml = `
+          <span class="tag-pill emerald">Installed ✓</span>
+          <div class="reg-actions">
+            <button type="button" class="btn btn-surface sm" data-reg-install="${escapeHtml(n.id)}" data-reg-force="0" title="อัปเดตหรือติดตั้งซ้ำ">Update</button>
+            <button type="button" class="btn btn-danger-ghost sm" data-reg-remove="${escapeHtml(n.folderName)}">Remove</button>
+          </div>
+        `;
+      } else {
+        actionHtml = `
+          <span class="mono muted">${n.updatedAt ? escapeHtml(n.updatedAt) : ""}</span>
+          <div class="reg-actions">
+            <button type="button" class="btn btn-primary sm" data-reg-install="${escapeHtml(n.id)}" data-reg-force="0">Install</button>
+          </div>
+        `;
+      }
+
+      return `
+        <article class="reg-card ${n.installed ? "is-installed" : ""}">
+          <div class="reg-head">
+            <div class="reg-icon mono">${iconHtml}</div>
+            <div class="reg-title-wrap">
+              <div class="reg-title-row">
+                <h3 class="reg-name">${escapeHtml(n.name)}</h3>
+                ${n.version ? `<span class="tag-pill mono">v${escapeHtml(n.version)}</span>` : ""}
+              </div>
+              <div class="reg-id mono">${escapeHtml(n.id)}</div>
+            </div>
+          </div>
+          <p class="reg-desc">${escapeHtml(n.description || "Comfy Registry custom node pack")}</p>
+          <div class="reg-stats mono">
+            <span>by ${escapeHtml(n.publisher)}</span>
+            <span>↓ ${formatCompactNum(n.downloads)}</span>
+            <span>★ ${formatCompactNum(n.stars)}</span>
+            ${n.repository ? `<a href="${escapeHtml(n.repository)}" target="_blank" rel="noopener">GitHub ↗</a>` : ""}
+          </div>
+          <div class="reg-foot">${actionHtml}</div>
+        </article>
+      `;
+    })
+    .join("");
+
+  const pag = $("registry-pagination");
+  if (state.registryTotalPages > 1) {
+    pag.hidden = false;
+    $("registry-page-label").textContent = `Page ${state.registryPage} / ${state.registryTotalPages}`;
+    $("btn-reg-prev").disabled = state.registryPage <= 1;
+    $("btn-reg-next").disabled = state.registryPage >= state.registryTotalPages;
+  } else {
+    pag.hidden = true;
+  }
+}
+
+function upsertNodeJob(job) {
+  const idx = state.nodeJobs.findIndex((j) => j.id === job.id);
+  if (idx >= 0) state.nodeJobs[idx] = job;
+  else state.nodeJobs.unshift(job);
+
+  if (job.status === "completed") {
+    $("registry-restart-banner").hidden = false;
+    toast(`ติดตั้ง ${job.name} เสร็จแล้ว — กด Restart ComfyUI เพื่อใช้งาน`, "success");
+  } else if (job.status === "failed") {
+    toast(`ติดตั้ง ${job.name} ไม่สำเร็จ: ${job.error || ""}`, "error");
+  }
+
+  renderRegistryJobs();
+  if (state.registryLoaded) renderRegistryGrid();
+}
+
+async function triggerRegistryInstall(node) {
+  try {
+    const res = await apiFetch("/api/registry/install", {
+      method: "POST",
+      body: JSON.stringify({
+        node_id: node.id,
+        repository: node.repository || null,
+        name: node.name,
+        force: false,
+      }),
+    });
+    if (res.job) upsertNodeJob(res.job);
+    toast(`เริ่มติดตั้ง ${node.name} จาก Comfy Registry...`, "accent");
+  } catch (err) {
+    toast(`ติดตั้งไม่สำเร็จ: ${err.message}`, "error");
+  }
+}
+
 /* ==================== DOWNLOAD QUEUE ==================== */
 function mergeJobs(incomingJobs) {
   const map = new Map(state.jobs.map((j) => [j.id, j]));
@@ -1276,6 +1482,10 @@ function connectWebSocket() {
         case "init":
           if (msg.data.comfyui) renderComfyStatus(msg.data.comfyui);
           if (msg.data.downloads) mergeJobs(msg.data.downloads);
+          if (msg.data.nodeInstalls) {
+            state.nodeJobs = msg.data.nodeInstalls;
+            renderRegistryJobs();
+          }
           if (msg.data.logs) {
             state.logs = msg.data.logs;
             renderAllLogs();
@@ -1286,6 +1496,13 @@ function connectWebSocket() {
           break;
         case "download_update":
           upsertJob(msg.data);
+          break;
+        case "node_install_update":
+          upsertNodeJob(msg.data);
+          break;
+        case "nodes_changed":
+          loadLibrary();
+          if (state.registryLoaded) loadRegistryNodes(state.registryPage);
           break;
         case "comfyui_status":
           renderComfyStatus(msg.data);
@@ -1501,6 +1718,105 @@ function bindEvents() {
   $("hf-inspect-form").addEventListener("submit", handleHfInspect);
   $("hf-file-filter").addEventListener("input", renderHfFiles);
   $("btn-hf-download-selected").addEventListener("click", enqueueHfSelected);
+
+  // Comfy Registry bindings
+  $("registry-search-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    state.registryQuery = $("registry-search-input").value.trim();
+    state.registryMode = $("registry-search-mode").value;
+    state.registrySort = $("registry-sort").value;
+    document.querySelectorAll("[data-reg-q]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.regQ === state.registryQuery);
+    });
+    loadRegistryNodes(1);
+  });
+  $("registry-sort").addEventListener("change", (e) => {
+    state.registrySort = e.target.value;
+    loadRegistryNodes(1);
+  });
+  $("registry-search-mode").addEventListener("change", (e) => {
+    state.registryMode = e.target.value;
+    if (state.registryQuery) loadRegistryNodes(1);
+  });
+  $("registry-quick-chips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-reg-q]");
+    if (!btn) return;
+    const q = btn.dataset.regQ || "";
+    state.registryQuery = q;
+    $("registry-search-input").value = q;
+    document.querySelectorAll("[data-reg-q]").forEach((b) => b.classList.toggle("active", b === btn));
+    loadRegistryNodes(1);
+  });
+  $("btn-reg-prev").addEventListener("click", () => {
+    if (state.registryPage > 1) loadRegistryNodes(state.registryPage - 1);
+  });
+  $("btn-reg-next").addEventListener("click", () => {
+    if (state.registryPage < state.registryTotalPages) loadRegistryNodes(state.registryPage + 1);
+  });
+  $("registry-github-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("registry-github-url").value.trim();
+    if (!url) return;
+    const btn = $("btn-registry-git-install");
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/registry/install", {
+        method: "POST",
+        body: JSON.stringify({ repository: url }),
+      });
+      if (res.job) upsertNodeJob(res.job);
+      $("registry-github-url").value = "";
+      toast("เริ่ม clone & install custom node จาก GitHub แล้ว", "accent");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("registry-jobs-wrap").addEventListener("click", (e) => {
+    if (e.target.closest("[data-jump-logs]")) switchView("logs");
+  });
+  $("btn-registry-restart-comfy").addEventListener("click", () => {
+    $("registry-restart-banner").hidden = true;
+    runComfyAction("restart");
+  });
+  $("btn-registry-dismiss-banner").addEventListener("click", () => {
+    $("registry-restart-banner").hidden = true;
+  });
+  $("registry-grid").addEventListener("click", async (e) => {
+    const installBtn = e.target.closest("[data-reg-install]");
+    if (installBtn) {
+      const node = state.registryNodes.find((n) => n.id === installBtn.dataset.regInstall);
+      if (node) triggerRegistryInstall(node);
+      return;
+    }
+    const removeBtn = e.target.closest("[data-reg-remove]");
+    if (removeBtn) {
+      if (!removeBtn.classList.contains("confirming")) {
+        removeBtn.classList.add("confirming");
+        removeBtn.textContent = "Confirm?";
+        setTimeout(() => {
+          if (removeBtn.isConnected) {
+            removeBtn.classList.remove("confirming");
+            removeBtn.textContent = "Remove";
+          }
+        }, 3500);
+        return;
+      }
+      removeBtn.disabled = true;
+      try {
+        await apiFetch(`/api/registry/nodes/${encodeURIComponent(removeBtn.dataset.regRemove)}`, {
+          method: "DELETE",
+        });
+        toast(`ลบ ${removeBtn.dataset.regRemove} แล้ว`, "success");
+        loadRegistryNodes(state.registryPage);
+        loadLibrary();
+      } catch (err) {
+        toast(err.message, "error");
+        removeBtn.disabled = false;
+      }
+    }
+  });
 
   // Queue actions
   $("btn-clear-finished").addEventListener("click", async () => {

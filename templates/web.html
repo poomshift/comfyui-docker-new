@@ -116,6 +116,12 @@
               <span>Model Downloaders</span>
             </button>
 
+            <button type="button" class="nav-item" data-view="registry">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" /></svg>
+              <span>Comfy Registry</span>
+              <span class="nav-badge mono" id="nav-count-registry" hidden>0</span>
+            </button>
+
             <button type="button" class="nav-item" data-view="queue">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18" /><path d="M3 6h18" /><path d="M3 18h12" /></svg>
               <span>Download Queue</span>
@@ -418,6 +424,111 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <!-- ==================== VIEW 2.5: COMFY REGISTRY ==================== -->
+          <section class="view" id="view-registry">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Comfy Registry · Custom Nodes</h1>
+                <p class="view-subtitle">
+                  ค้นหาและติดตั้ง Custom Nodes จาก Comfy Registry อย่างเป็นทางการ พร้อมติดตั้ง dependencies (`requirements.txt`) ให้อัตโนมัติ
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <a href="https://registry.comfy.org" target="_blank" rel="noopener" class="btn btn-surface">
+                  registry.comfy.org ↗
+                </a>
+              </div>
+            </div>
+
+            <!-- Restart reminder banner after custom node install -->
+            <div class="restart-notice" id="registry-restart-banner" hidden>
+              <div>
+                <strong>ติดตั้ง Custom Node เรียบร้อยแล้ว</strong>
+                <span class="muted"> — กด Restart ComfyUI เพื่อให้ ComfyUI โหลดโหนดใหม่เข้ามาใช้งาน</span>
+              </div>
+              <div class="restart-notice-actions">
+                <button type="button" class="btn btn-primary sm" id="btn-registry-restart-comfy">Restart ComfyUI</button>
+                <button type="button" class="btn btn-ghost sm" id="btn-registry-dismiss-banner">ปิด</button>
+              </div>
+            </div>
+
+            <!-- Active / recent custom node install tasks -->
+            <div class="registry-jobs-wrap" id="registry-jobs-wrap" hidden></div>
+
+            <!-- Search & filter toolbar -->
+            <form id="registry-search-form" class="filter-toolbar">
+              <div class="search-field">
+                <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                <input
+                  type="search"
+                  id="registry-search-input"
+                  placeholder="ค้นหา Custom Node เช่น impact, controlnet, pulid, florence, gguf..."
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="toolbar-right">
+                <select id="registry-search-mode" class="select-compact" aria-label="Search mode">
+                  <option value="pack">ค้นหาชื่อ Pack</option>
+                  <option value="comfy_node">ค้นหาชื่อ Node Class</option>
+                </select>
+                <select id="registry-sort" class="select-compact" aria-label="Sort nodes">
+                  <option value="downloads">ยอดดาวน์โหลดสูงสุด</option>
+                  <option value="stars">GitHub Stars สูงสุด</option>
+                  <option value="updated">อัปเดตล่าสุด</option>
+                  <option value="relevance">ความตรงคำค้น</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Search</button>
+              </div>
+            </form>
+
+            <!-- Quick discovery chips -->
+            <div class="category-pills" id="registry-quick-chips">
+              <button type="button" class="cat-pill active" data-reg-q="">Featured Popular</button>
+              <button type="button" class="cat-pill" data-reg-q="controlnet">ControlNet</button>
+              <button type="button" class="cat-pill" data-reg-q="impact">Impact Pack</button>
+              <button type="button" class="cat-pill" data-reg-q="video">Video</button>
+              <button type="button" class="cat-pill" data-reg-q="upscale">Upscale</button>
+              <button type="button" class="cat-pill" data-reg-q="ipadapter">IP-Adapter</button>
+              <button type="button" class="cat-pill" data-reg-q="flux">Flux</button>
+              <button type="button" class="cat-pill" data-reg-q="wan">Wan</button>
+              <button type="button" class="cat-pill" data-reg-q="face">Face / PuLID</button>
+              <button type="button" class="cat-pill" data-reg-q="audio">Audio</button>
+            </div>
+
+            <!-- Direct GitHub URL fallback -->
+            <details class="advanced-fold registry-git-fold">
+              <summary>ติดตั้ง Custom Node จาก GitHub Repository URL โดยตรง</summary>
+              <form id="registry-github-form" class="direct-row">
+                <div class="field-group grow">
+                  <label for="registry-github-url">GitHub Repository URL</label>
+                  <input
+                    type="url"
+                    id="registry-github-url"
+                    placeholder="https://github.com/owner/ComfyUI-MyCustomNode"
+                    autocomplete="off"
+                  />
+                </div>
+                <div class="field-group action-field">
+                  <label>&nbsp;</label>
+                  <button type="submit" class="btn btn-primary" id="btn-registry-git-install">Clone &amp; Install</button>
+                </div>
+              </form>
+            </details>
+
+            <div class="registry-meta-bar">
+              <span class="result-count mono" id="registry-result-info"></span>
+            </div>
+
+            <div class="registry-grid" id="registry-grid"></div>
+
+            <div class="registry-pagination" id="registry-pagination" hidden>
+              <button type="button" class="btn btn-surface sm" id="btn-reg-prev">← Previous</button>
+              <span class="mono muted" id="registry-page-label">Page 1 / 1</span>
+              <button type="button" class="btn btn-surface sm" id="btn-reg-next">Next →</button>
             </div>
           </section>
 
