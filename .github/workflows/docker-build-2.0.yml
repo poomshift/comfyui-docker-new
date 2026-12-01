@@ -1,0 +1,45 @@
+name: Build and Push Docker Image (2.0)
+
+on:
+  push:
+    branches: [ '2.0' ]
+  pull_request:
+    branches: [ '2.0' ]
+  # Optional: Allow manual trigger
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to DockerHub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Build date for image tags
+      - name: Get current date
+        id: date
+        run: echo "date=$(date +'%Y%m%d')" >> $GITHUB_OUTPUT
+
+      # Build and push Docker image
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            promptalchemist/comfyui-docker-new:2.0
+            promptalchemist/comfyui-docker-new:2.0-${{ steps.date.outputs.date }}
+          cache-from: |
+            type=gha,scope=2.0
+            type=gha
+          cache-to: type=gha,mode=max,scope=2.0
