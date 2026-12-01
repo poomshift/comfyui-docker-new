@@ -263,8 +263,8 @@ body {
 .topbar-telemetry {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 5px 12px;
+  gap: 10px;
+  padding: 5px 11px;
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
   border: 1px solid var(--border);
@@ -274,31 +274,31 @@ body {
 .telemetry-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
 .telemetry-key {
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   color: var(--text-muted);
 }
 
 .telemetry-val {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .telemetry-divider {
   width: 1px;
-  height: 16px;
+  height: 15px;
   background: var(--border);
 }
 
 .micro-bar {
-  width: 46px;
+  width: 34px;
   height: 5px;
   border-radius: 99px;
   background: var(--bg-elevated);
@@ -647,88 +647,6 @@ body {
   flex-direction: column;
   gap: 10px;
   margin-top: auto;
-}
-
-.hw-card {
-  padding: 11px 11px 10px;
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hw-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.hw-title {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  color: var(--text-muted);
-}
-
-.hw-gpu-chip {
-  font-size: 10px;
-  color: var(--accent-bright);
-  max-width: 112px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hw-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.hw-metric-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-}
-
-.hw-label {
-  font-weight: 600;
-  color: var(--text-muted);
-  letter-spacing: 0.04em;
-}
-
-.hw-val {
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
-.hw-bar {
-  width: 100%;
-  height: 4px;
-  border-radius: 99px;
-  background: var(--bg-elevated);
-  overflow: hidden;
-}
-
-.hw-bar-fill {
-  height: 100%;
-  width: 0%;
-  border-radius: 99px;
-  background: var(--accent);
-  transition: width 0.4s ease, background-color 0.35s ease;
-}
-
-.hw-bar-fill.warn {
-  background: var(--warning);
-}
-
-.hw-bar-fill.crit {
-  background: var(--danger);
 }
 
 .env-card {
@@ -1402,6 +1320,50 @@ input[type="search"] {
 .dock-summary {
   font-size: 12px;
   color: var(--text-secondary);
+}
+
+.dock-inline-progress {
+  margin-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 560px;
+}
+
+.dock-progress-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-dl-banner {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--accent-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modal-dl-banner.done {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.modal-dl-banner.failed {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.modal-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-primary);
 }
 
 .dock-actions {
@@ -2534,7 +2496,7 @@ input[type="search"] {
 }
 
 /* ==================== RESPONSIVE ==================== */
-@media (max-width: 1380px) {
+@media (max-width: 1160px) {
   .topbar-telemetry {
     display: none;
   }

@@ -261,14 +261,6 @@ function renderTelemetry(data) {
       topCpuBar.style.width = `${Math.min(100, cpuPct)}%`;
       topCpuBar.className = `micro-bar-fill ${cpuCls}`;
     }
-
-    const hwCpu = $("hw-cpu-val");
-    const hwCpuBar = $("hw-cpu-bar");
-    if (hwCpu) hwCpu.textContent = `${cpuPct.toFixed(0)}% · ${data.cpu.cores || 1}c`;
-    if (hwCpuBar) {
-      hwCpuBar.style.width = `${Math.min(100, cpuPct)}%`;
-      hwCpuBar.className = `hw-bar-fill ${cpuCls}`;
-    }
   }
 
   // RAM
@@ -285,60 +277,30 @@ function renderTelemetry(data) {
       topRamBar.style.width = `${Math.min(100, ramPct)}%`;
       topRamBar.className = `micro-bar-fill ${ramCls}`;
     }
-
-    const hwRam = $("hw-ram-val");
-    const hwRamBar = $("hw-ram-bar");
-    if (hwRam) hwRam.textContent = `${usedGb.toFixed(1)} / ${totalGb.toFixed(0)} GB (${Math.round(ramPct)}%)`;
-    if (hwRamBar) {
-      hwRamBar.style.width = `${Math.min(100, ramPct)}%`;
-      hwRamBar.className = `hw-bar-fill ${ramCls}`;
-    }
   }
 
   // GPU & VRAM
   const gpuText = $("gpu-text");
   const gpuBar = $("gpu-bar");
-  const hwGpuName = $("hw-gpu-name");
-  const hwGpuVal = $("hw-gpu-val");
-  const hwGpuBar = $("hw-gpu-bar");
-  const hwVramVal = $("hw-vram-val");
-  const hwVramBar = $("hw-vram-bar");
-
   if (data.gpu) {
     const usedGb = data.gpu.memoryUsedMb / 1024;
     const totalGb = data.gpu.memoryTotalMb / 1024;
     const vramPct = Number(data.gpu.memoryPercent || 0);
     const gpuUtil = Number(data.gpu.utilization || 0);
     const temp = data.gpu.temperature;
-    const shortName = data.gpu.name.replace(/^NVIDIA\s+(GeForce\s+)?/i, "");
     const vramCls = meterLevelClass(vramPct, 80, 92);
-    const utilCls = meterLevelClass(gpuUtil, 85, 96);
 
-    if (gpuText) gpuText.textContent = `${gpuUtil}% · ${usedGb.toFixed(1)}/${totalGb.toFixed(0)}G`;
+    if (gpuText) {
+      gpuText.textContent = `${gpuUtil}% · ${usedGb.toFixed(1)}/${totalGb.toFixed(0)}G`;
+      gpuText.title = `${data.gpu.name}${temp ? ` · ${temp}°C` : ""}`;
+    }
     if (gpuBar) {
       gpuBar.style.width = `${Math.min(100, vramPct)}%`;
       gpuBar.className = `micro-bar-fill ${vramCls}`;
     }
-    if (hwGpuName) {
-      hwGpuName.textContent = shortName;
-      hwGpuName.title = data.gpu.name;
-    }
-    if (hwGpuVal) hwGpuVal.textContent = `${gpuUtil}%${temp ? ` · ${temp}°C` : ""}`;
-    if (hwGpuBar) {
-      hwGpuBar.style.width = `${Math.min(100, gpuUtil)}%`;
-      hwGpuBar.className = `hw-bar-fill ${utilCls}`;
-    }
-    if (hwVramVal) hwVramVal.textContent = `${usedGb.toFixed(1)} / ${totalGb.toFixed(0)} GB`;
-    if (hwVramBar) {
-      hwVramBar.style.width = `${Math.min(100, vramPct)}%`;
-      hwVramBar.className = `hw-bar-fill ${vramCls}`;
-    }
   } else {
     if (gpuText) gpuText.textContent = "N/A";
     if (gpuBar) gpuBar.style.width = "0%";
-    if (hwGpuName) hwGpuName.textContent = "No GPU";
-    if (hwGpuVal) hwGpuVal.textContent = "N/A";
-    if (hwVramVal) hwVramVal.textContent = "N/A";
   }
 
   // DISK
@@ -353,14 +315,6 @@ function renderTelemetry(data) {
     if (diskBar) {
       diskBar.style.width = `${Math.min(100, diskPct)}%`;
       diskBar.className = `micro-bar-fill ${diskCls}`;
-    }
-
-    const hwDisk = $("hw-disk-val");
-    const hwDiskBar = $("hw-disk-bar");
-    if (hwDisk) hwDisk.textContent = `${formatBytes(data.disk.freeBytes)} free`;
-    if (hwDiskBar) {
-      hwDiskBar.style.width = `${Math.min(100, diskPct)}%`;
-      hwDiskBar.className = `hw-bar-fill ${diskCls}`;
     }
   }
 }
@@ -598,30 +552,144 @@ async function resolveSelectedTemplates(names) {
   }
 }
 
+function findJobForModel(directory, filename) {
+  const dirLow = (directory || "").toLowerCase();
+  const nameLow = (filename || "").toLowerCase();
+  return state.jobs.find(
+    (j) => (j.directory || "").toLowerCase() === dirLow && (j.filename || "").toLowerCase() === nameLow
+  );
+}
+
+function summarizeFilesTransfer(files) {
+  const matched = files.map((f) => ({ file: f, job: findJobForModel(f.directory, f.name) }));
+  const activeJobs = matched.filter((m) => m.job && (m.job.status === "downloading" || m.job.status === "queued"));
+  const downloadingJobs = matched.filter((m) => m.job && m.job.status === "downloading");
+  const failedJobs = matched.filter((m) => m.job && m.job.status === "failed");
+  const trackedJobs = matched.filter((m) => m.job);
+  const doneCount = matched.filter(
+    (m) => m.file.installed || (m.job && (m.job.status === "completed" || m.job.status === "skipped"))
+  ).length;
+
+  const total = files.length;
+  let overallPct = 0;
+  if (total > 0) {
+    const sumPct = matched.reduce((acc, m) => {
+      if (m.file.installed || (m.job && (m.job.status === "completed" || m.job.status === "skipped"))) {
+        return acc + 100;
+      }
+      if (m.job && m.job.status === "downloading") {
+        return acc + Number(m.job.progress || 0);
+      }
+      return acc;
+    }, 0);
+    overallPct = sumPct / total;
+  }
+
+  return {
+    total,
+    doneCount,
+    activeCount: activeJobs.length,
+    downloading: downloadingJobs[0]?.job || null,
+    failedCount: failedJobs.length,
+    hasTracked: trackedJobs.length > 0,
+    allDone: total > 0 && doneCount === total,
+    overallPct: Math.round(overallPct),
+  };
+}
+
+function renderFileStatusBadge(file) {
+  const job = findJobForModel(file.directory, file.name);
+  if (job) {
+    if (job.status === "downloading") {
+      const spd = formatSpeed(job.speedBps);
+      return `<span class="tag-pill accent mono">Downloading ${Math.round(job.progress)}%${spd ? ` · ${spd}` : ""}</span>`;
+    }
+    if (job.status === "queued") {
+      return `<span class="tag-pill cyan">Queued</span>`;
+    }
+    if (job.status === "completed" || job.status === "skipped") {
+      return `<span class="tag-pill emerald">Installed ✓</span>`;
+    }
+    if (job.status === "failed") {
+      return `<span class="tag-pill danger" title="${escapeHtml(job.error || "Failed")}">Failed</span>`;
+    }
+  }
+  return file.installed
+    ? `<span class="tag-pill emerald">Installed ✓</span>`
+    : `<span class="tag-pill accent">Missing</span>`;
+}
+
 function renderDockPlan() {
   const plan = state.resolvedPlan;
   if (!plan) return;
   const files = plan.files || [];
-  const installedCount = files.filter((f) => f.installed).length;
+  const xfer = summarizeFilesTransfer(files);
   const checkedCount = state.selectedFileIds.size;
   const sharedCount = files.filter((f) => (f.usedBy || []).length > 1).length;
 
-  let summary = `${plan.summary.workflowCount} workflows · ${files.length} unique models (${installedCount} มีแล้ว)`;
+  let summary = `${plan.summary.workflowCount} workflows · ${files.length} unique models (${xfer.doneCount} มีแล้ว)`;
   if (sharedCount > 0) {
     summary += ` · ประหยัดไฟล์ซ้ำ ${sharedCount} ไฟล์`;
   }
   $("dock-summary").textContent = summary;
 
+  // Inline progress bar directly inside the Selection Dock
+  const progWrap = $("dock-inline-progress");
+  const progFill = $("dock-progress-fill");
+  const progMeta = $("dock-progress-meta");
+  const openComfyBtn = $("btn-dock-open-comfy");
   const dlBtn = $("btn-dock-download");
-  if (checkedCount > 0) {
-    dlBtn.disabled = false;
-    dlBtn.textContent = `Download ${checkedCount} Model${checkedCount > 1 ? "s" : ""}`;
-  } else if (files.length > 0 && installedCount === files.length) {
+
+  const selectedNames = Array.from(state.selectedTemplates);
+  if (selectedNames.length === 1) {
+    openComfyBtn.href = buildComfyTemplateUrl(selectedNames[0]);
+    openComfyBtn.hidden = false;
+  } else {
+    openComfyBtn.hidden = true;
+  }
+
+  if (xfer.activeCount > 0) {
+    progWrap.hidden = false;
+    progFill.style.width = `${Math.min(100, xfer.overallPct)}%`;
+    progFill.className = "progress-fill";
+    const cur = xfer.downloading;
+    if (cur) {
+      const bits = [
+        `${cur.filename} (${Math.round(cur.progress)}%)`,
+        formatSpeed(cur.speedBps),
+        formatEta(cur.etaSeconds) ? `ETA ${formatEta(cur.etaSeconds)}` : "",
+      ].filter(Boolean);
+      progMeta.textContent = bits.join(" · ");
+    } else {
+      progMeta.textContent = `รอคิวดาวน์โหลด ${xfer.activeCount} ไฟล์...`;
+    }
+    dlBtn.disabled = true;
+    dlBtn.textContent = `Downloading ${xfer.doneCount}/${xfer.total} (${xfer.overallPct}%)`;
+  } else if (xfer.hasTracked && xfer.failedCount > 0) {
+    progWrap.hidden = false;
+    progFill.style.width = `${Math.min(100, xfer.overallPct)}%`;
+    progFill.className = "progress-fill failed";
+    progMeta.textContent = `สำเร็จ ${xfer.doneCount}/${xfer.total} · ล้มเหลว ${xfer.failedCount} ไฟล์ (กด Download เพื่อลองใหม่)`;
+    dlBtn.disabled = checkedCount === 0;
+    dlBtn.textContent = checkedCount > 0 ? `Retry / Download (${checkedCount})` : "Download Models";
+  } else if (xfer.allDone) {
+    progWrap.hidden = !xfer.hasTracked;
+    if (xfer.hasTracked) {
+      progFill.style.width = "100%";
+      progFill.className = "progress-fill done";
+      progMeta.textContent = `✓ ดาวน์โหลดครบ ${xfer.total}/${xfer.total} ไฟล์แล้ว — พร้อมใช้งานใน ComfyUI`;
+    }
     dlBtn.disabled = true;
     dlBtn.textContent = "ติดตั้งครบทุกไฟล์แล้ว ✓";
   } else {
-    dlBtn.disabled = true;
-    dlBtn.textContent = "เลือกไฟล์อย่างน้อย 1 ไฟล์";
+    progWrap.hidden = true;
+    if (checkedCount > 0) {
+      dlBtn.disabled = false;
+      dlBtn.textContent = `Download ${checkedCount} Model${checkedCount > 1 ? "s" : ""}`;
+    } else {
+      dlBtn.disabled = true;
+      dlBtn.textContent = "เลือกไฟล์อย่างน้อย 1 ไฟล์";
+    }
   }
 
   $("dock-drawer-sub").textContent = ` · เลือกไว้ ${checkedCount} / ${files.length} ไฟล์`;
@@ -642,7 +710,7 @@ function renderDockPlan() {
             <div class="dock-file-name mono">${escapeHtml(f.name)}</div>
             <div class="dock-file-meta">
               <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
-              ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : `<span class="tag-pill accent">Missing</span>`}
+              ${renderFileStatusBadge(f)}
               <span title="${escapeHtml(usedText)}">ใช้โดย: ${escapeHtml(usedText)}</span>
             </div>
           </div>
@@ -660,6 +728,7 @@ async function enqueueDockFiles() {
 
   const btn = $("btn-dock-download");
   btn.disabled = true;
+  btn.textContent = "Starting...";
   try {
     const items = chosen.map((f) => ({
       url: f.url,
@@ -674,18 +743,99 @@ async function enqueueDockFiles() {
       body: JSON.stringify({ items }),
     });
     mergeJobs(res.jobs || []);
-    toast(`เพิ่ม ${items.length} ไฟล์เข้าคิวดาวน์โหลดแล้ว`, "success");
-    state.selectedTemplates.clear();
-    renderTemplateGrid();
-    updateSelectionDock();
-    switchView("queue");
+    toast(`เริ่มดาวน์โหลด ${items.length} ไฟล์แล้ว — ดูสถานะได้ที่แถบด้านล่าง`, "accent");
+    renderDockPlan();
   } catch (err) {
     toast(`ส่งเข้าคิวไม่สำเร็จ: ${err.message}`, "error");
-    btn.disabled = false;
+    renderDockPlan();
   }
 }
 
 /* Single Template Inspect Modal */
+function renderModalFilesAndStatus() {
+  const res = state.modalResolved;
+  if (!res || $("template-modal").hidden) return;
+  const files = res.files || [];
+  if (!files.length) {
+    $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">ไม่พบลิงก์โมเดลในไฟล์ Template นี้</span></div>`;
+    $("modal-dl-banner").hidden = true;
+    return;
+  }
+
+  const xfer = summarizeFilesTransfer(files);
+  const missing = files.filter((f) => {
+    const job = findJobForModel(f.directory, f.name);
+    if (job && (job.status === "completed" || job.status === "skipped" || job.status === "downloading" || job.status === "queued")) {
+      return false;
+    }
+    return !f.installed;
+  });
+
+  const banner = $("modal-dl-banner");
+  const statusEl = $("modal-dl-status");
+  const metaEl = $("modal-dl-meta");
+  const fillEl = $("modal-dl-fill");
+  const dlBtn = $("btn-modal-download-now");
+
+  if (xfer.activeCount > 0) {
+    banner.hidden = false;
+    banner.className = "modal-dl-banner";
+    fillEl.style.width = `${Math.min(100, xfer.overallPct)}%`;
+    fillEl.className = "progress-fill";
+    const cur = xfer.downloading;
+    statusEl.textContent = cur
+      ? `Downloading ${cur.filename} (${Math.round(cur.progress)}%)`
+      : `กำลังต่อคิวดาวน์โหลด ${xfer.activeCount} ไฟล์...`;
+    metaEl.textContent = cur
+      ? [formatSpeed(cur.speedBps), formatEta(cur.etaSeconds) ? `ETA ${formatEta(cur.etaSeconds)}` : ""].filter(Boolean).join(" · ")
+      : `${xfer.doneCount}/${xfer.total}`;
+    dlBtn.disabled = true;
+    dlBtn.textContent = `Downloading ${xfer.doneCount}/${xfer.total} (${xfer.overallPct}%)`;
+  } else if (xfer.hasTracked && xfer.failedCount > 0) {
+    banner.hidden = false;
+    banner.className = "modal-dl-banner failed";
+    fillEl.style.width = `${Math.min(100, xfer.overallPct)}%`;
+    fillEl.className = "progress-fill failed";
+    statusEl.textContent = `ดาวน์โหลดล้มเหลว ${xfer.failedCount} ไฟล์`;
+    metaEl.textContent = `${xfer.doneCount}/${xfer.total} done`;
+    dlBtn.disabled = missing.length === 0;
+    dlBtn.textContent = `Retry Missing (${missing.length})`;
+  } else if (xfer.allDone) {
+    banner.hidden = !xfer.hasTracked;
+    if (xfer.hasTracked) {
+      banner.className = "modal-dl-banner done";
+      fillEl.style.width = "100%";
+      fillEl.className = "progress-fill done";
+      statusEl.textContent = `✓ ติดตั้งครบ ${xfer.total}/${xfer.total} ไฟล์แล้ว`;
+      metaEl.textContent = "พร้อมเปิดใน ComfyUI";
+    }
+    dlBtn.disabled = true;
+    dlBtn.textContent = "ติดตั้งครบแล้ว ✓";
+  } else {
+    banner.hidden = true;
+    dlBtn.disabled = missing.length === 0;
+    dlBtn.textContent = `Download ${missing.length} Missing Model${missing.length > 1 ? "s" : ""}`;
+  }
+
+  $("modal-tpl-files").innerHTML = files
+    .map(
+      (f) => `
+      <div class="file-row">
+        <div class="file-row-left">
+          <div class="file-row-info">
+            <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+            <div class="file-row-sub">
+              <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
+              ${renderFileStatusBadge(f)}
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+}
+
 async function openTemplateModal(name) {
   const tpl = state.templates.find((t) => t.name === name);
   if (!tpl) return;
@@ -700,6 +850,7 @@ async function openTemplateModal(name) {
     .slice(0, 8)
     .map((tag) => `<span class="tag-pill">${escapeHtml(tag)}</span>`)
     .join("");
+  $("modal-dl-banner").hidden = true;
 
   const tutBtn = $("modal-tpl-tutorial");
   if (tpl.tutorialUrl) {
@@ -727,34 +878,7 @@ async function openTemplateModal(name) {
       body: JSON.stringify({ names: [name] }),
     });
     state.modalResolved = res;
-    const files = res.files || [];
-    if (!files.length) {
-      $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">ไม่พบลิงก์โมเดลในไฟล์ Template นี้</span></div>`;
-      return;
-    }
-
-    const missing = files.filter((f) => !f.installed);
-    $("btn-modal-download-now").disabled = missing.length === 0;
-    $("btn-modal-download-now").textContent =
-      missing.length > 0 ? `Download ${missing.length} Missing Model${missing.length > 1 ? "s" : ""}` : "ติดตั้งครบแล้ว ✓";
-
-    $("modal-tpl-files").innerHTML = files
-      .map(
-        (f) => `
-      <div class="file-row">
-        <div class="file-row-left">
-          <div class="file-row-info">
-            <div class="file-row-name mono">${escapeHtml(f.name)}</div>
-            <div class="file-row-sub">
-              <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
-              ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : `<span class="tag-pill accent">To Download</span>`}
-            </div>
-          </div>
-        </div>
-      </div>
-    `
-      )
-      .join("");
+    renderModalFilesAndStatus();
   } catch (err) {
     $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="danger">${escapeHtml(err.message)}</span></div>`;
   }
@@ -1342,6 +1466,8 @@ function mergeJobs(incomingJobs) {
     (b.createdAt || "").localeCompare(a.createdAt || "")
   );
   renderQueue();
+  if (state.resolvedPlan) renderDockPlan();
+  if (state.modalResolved && !$("template-modal").hidden) renderModalFilesAndStatus();
 }
 
 function upsertJob(job) {
@@ -1352,6 +1478,8 @@ function upsertJob(job) {
     state.jobs.unshift(job);
   }
   renderQueue();
+  if (state.resolvedPlan) renderDockPlan();
+  if (state.modalResolved && !$("template-modal").hidden) renderModalFilesAndStatus();
 }
 
 function renderQueue() {
@@ -1813,10 +1941,17 @@ function bindEvents() {
       : "Add to Selection";
   });
   $("btn-modal-download-now").addEventListener("click", async () => {
-    const files = (state.modalResolved?.files || []).filter((f) => !f.installed);
+    const files = (state.modalResolved?.files || []).filter((f) => {
+      const job = findJobForModel(f.directory, f.name);
+      if (job && (job.status === "completed" || job.status === "skipped" || job.status === "downloading" || job.status === "queued")) {
+        return false;
+      }
+      return !f.installed;
+    });
     if (!files.length) return;
     const btn = $("btn-modal-download-now");
     btn.disabled = true;
+    btn.textContent = "Starting...";
     try {
       const res = await apiFetch("/api/downloads", {
         method: "POST",
@@ -1831,12 +1966,11 @@ function bindEvents() {
         }),
       });
       mergeJobs(res.jobs || []);
-      $("template-modal").hidden = true;
-      toast(`เริ่มดาวน์โหลด ${files.length} ไฟล์สำหรับ ${state.modalTemplate?.title}`, "success");
-      switchView("queue");
+      toast(`เริ่มดาวน์โหลด ${files.length} ไฟล์สำหรับ ${state.modalTemplate?.title}`, "accent");
+      renderModalFilesAndStatus();
     } catch (err) {
       toast(err.message, "error");
-      btn.disabled = false;
+      renderModalFilesAndStatus();
     }
   });
 

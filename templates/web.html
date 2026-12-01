@@ -172,54 +172,6 @@
           </div>
 
           <div class="rail-footer">
-            <!-- Realtime Hardware Telemetry Panel -->
-            <div class="hw-card" id="hw-monitor-card">
-              <div class="hw-head">
-                <span class="hw-title">SYSTEM MONITOR</span>
-                <span class="hw-gpu-chip mono" id="hw-gpu-name">GPU</span>
-              </div>
-
-              <div class="hw-metric">
-                <div class="hw-metric-row">
-                  <span class="hw-label">CPU</span>
-                  <span class="hw-val mono" id="hw-cpu-val">--%</span>
-                </div>
-                <div class="hw-bar"><div class="hw-bar-fill" id="hw-cpu-bar"></div></div>
-              </div>
-
-              <div class="hw-metric">
-                <div class="hw-metric-row">
-                  <span class="hw-label">RAM</span>
-                  <span class="hw-val mono" id="hw-ram-val">-- / -- GB</span>
-                </div>
-                <div class="hw-bar"><div class="hw-bar-fill" id="hw-ram-bar"></div></div>
-              </div>
-
-              <div class="hw-metric" id="hw-gpu-util-row">
-                <div class="hw-metric-row">
-                  <span class="hw-label">GPU</span>
-                  <span class="hw-val mono" id="hw-gpu-val">--%</span>
-                </div>
-                <div class="hw-bar"><div class="hw-bar-fill" id="hw-gpu-bar"></div></div>
-              </div>
-
-              <div class="hw-metric" id="hw-vram-row">
-                <div class="hw-metric-row">
-                  <span class="hw-label">VRAM</span>
-                  <span class="hw-val mono" id="hw-vram-val">-- / -- GB</span>
-                </div>
-                <div class="hw-bar"><div class="hw-bar-fill" id="hw-vram-bar"></div></div>
-              </div>
-
-              <div class="hw-metric">
-                <div class="hw-metric-row">
-                  <span class="hw-label">DISK</span>
-                  <span class="hw-val mono" id="hw-disk-val">-- GB free</span>
-                </div>
-                <div class="hw-bar"><div class="hw-bar-fill" id="hw-disk-bar"></div></div>
-              </div>
-            </div>
-
             <div class="env-card">
               <div class="env-row">
                 <span class="muted">Runtime</span>
@@ -747,6 +699,12 @@
         <div class="dock-info">
           <div class="dock-chips" id="dock-workflow-chips"></div>
           <div class="dock-summary mono" id="dock-summary">กำลังตรวจสอบรายการโมเดล...</div>
+          <div class="dock-inline-progress" id="dock-inline-progress" hidden>
+            <div class="progress-track sm">
+              <div class="progress-fill" id="dock-progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="dock-progress-meta mono" id="dock-progress-meta"></div>
+          </div>
         </div>
         <div class="dock-actions">
           <button type="button" class="btn btn-surface" id="btn-dock-review">
@@ -755,6 +713,9 @@
           <button type="button" class="btn btn-ghost" id="btn-dock-clear">
             Clear
           </button>
+          <a href="#" target="_blank" rel="noopener" class="btn btn-surface" id="btn-dock-open-comfy" hidden>
+            Open in ComfyUI ↗
+          </a>
           <button type="button" class="btn btn-primary" id="btn-dock-download" disabled>
             Download Models
           </button>
@@ -775,6 +736,15 @@
         <div class="modal-body">
           <p class="modal-desc" id="modal-tpl-desc"></p>
           <div class="modal-meta-row" id="modal-tpl-tags"></div>
+          <div class="modal-dl-banner" id="modal-dl-banner" hidden>
+            <div class="modal-dl-head mono">
+              <span id="modal-dl-status">Downloading...</span>
+              <span id="modal-dl-meta"></span>
+            </div>
+            <div class="progress-track sm">
+              <div class="progress-fill" id="modal-dl-fill" style="width: 0%"></div>
+            </div>
+          </div>
           <div class="modal-files-heading">
             <span>REQUIRED MODEL FILES</span>
             <span class="mono muted" id="modal-tpl-size"></span>
