@@ -321,12 +321,14 @@ class DownloadManager:
                 # 2. aria2c if available on system
                 if not success and not job._cancel_flag and shutil.which("aria2c"):
                     job.engine = "aria2c"
+                    job.error = None
                     await self._emit_job_async(job)
                     success = await self._download_with_aria2c(job, target_path)
 
                 # 3. Built-in httpx streaming fallback (always available)
                 if not success and not job._cancel_flag:
                     job.engine = "http"
+                    job.error = None
                     await self._emit_job_async(job)
                     success = await self._download_with_httpx(job, target_path)
 
@@ -336,6 +338,7 @@ class DownloadManager:
 
                 if success:
                     job.status = "completed"
+                    job.error = None
                     job.progress = 100.0
                     job.eta_seconds = 0
                     job.speed_bps = 0.0
@@ -428,6 +431,67 @@ class DownloadManager:
                 self.close()
 
         staging_root = str(WORKSPACE_DIR / ".hf_staging")
+        staging_dir = Path(staging_root) / re.sub(r"[^\w.-]", "_", target_path.name)
+        tqdm_active = [False]
+
+        # Best-effort HEAD to learn total_bytes upfront (helps progress on huggingface_hub 0.x)
+        try:
+            tok = get_hf_token(job.api_key)
+            head_headers = {"User-Agent": "ComfyUI-Dashboard/2.0"}
+            if tok:
+                head_headers["Authorization"] = f"Bearer {tok}"
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                head = await client.head(job.url, headers=head_headers)
+                if head.status_code < 400:
+                    total = int(head.headers.get("content-length") or 0)
+                    if total > 0:
+                        job.total_bytes = total
+                        await self._emit_job_async(job)
+        except Exception:
+            pass
+
+        orig_update = JobTqdm.update
+
+        def tracked_update(self, n=1):
+            tqdm_active[0] = True
+            return orig_update(self, n)
+
+        JobTqdm.update = tracked_update
+
+        stop_watch = asyncio.Event()
+
+        async def _watch_staging_bytes() -> None:
+            """Fallback progress watcher when huggingface_hub 0.x doesn't use tqdm_class."""
+            start_t = time.monotonic()
+            while not stop_watch.is_set() and not job._cancel_flag:
+                await asyncio.sleep(0.6)
+                if tqdm_active[0] or stop_watch.is_set():
+                    continue
+                if not staging_dir.exists():
+                    continue
+                try:
+                    current_bytes = 0
+                    for root, _, files in os.walk(staging_dir):
+                        for fn in files:
+                            try:
+                                sz = os.path.getsize(os.path.join(root, fn))
+                                if sz > current_bytes:
+                                    current_bytes = sz
+                            except OSError:
+                                pass
+                    if current_bytes > job.downloaded_bytes:
+                        elapsed = max(time.monotonic() - start_t, 0.001)
+                        job.downloaded_bytes = current_bytes
+                        job.speed_bps = current_bytes / elapsed
+                        if job.total_bytes > 0:
+                            job.progress = min(99.5, (current_bytes / job.total_bytes) * 100.0)
+                            if job.total_bytes > current_bytes and job.speed_bps > 0:
+                                job.eta_seconds = int((job.total_bytes - current_bytes) / job.speed_bps)
+                        await self._emit_job_async(job)
+                except Exception:
+                    pass
+
+        watcher = asyncio.create_task(_watch_staging_bytes())
         try:
             await asyncio.to_thread(
                 download_via_hf,
@@ -443,6 +507,13 @@ class DownloadManager:
             if not job._cancel_flag:
                 job.error = redact_token(str(exc), job.api_key)
             return False
+        finally:
+            stop_watch.set()
+            watcher.cancel()
+            try:
+                await watcher
+            except asyncio.CancelledError:
+                pass
 
     async def _download_with_aria2c(self, job: DownloadJob, target_path: Path) -> bool:
         headers: List[str] = []

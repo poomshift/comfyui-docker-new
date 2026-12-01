@@ -1,3 +1,4 @@
+import inspect
 import os
 import re
 import shutil
@@ -105,7 +106,11 @@ def download_via_hf(
         "token": get_hf_token(explicit_token),
     }
     if tqdm_class is not None:
-        kwargs["tqdm_class"] = tqdm_class
+        try:
+            if "tqdm_class" in inspect.signature(hf_hub_download).parameters:
+                kwargs["tqdm_class"] = tqdm_class
+        except (TypeError, ValueError):
+            pass
 
     try:
         staged_path = hf_hub_download(**kwargs)
