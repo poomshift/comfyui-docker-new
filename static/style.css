@@ -1017,6 +1017,202 @@ input[type="search"] {
   box-shadow: 0 0 0 1px var(--accent), 0 10px 26px rgba(0, 0, 0, 0.35);
 }
 
+/* Create Custom Model Pack "+" Card */
+.tpl-card-create {
+  border: 1.5px dashed var(--border-strong);
+  background: rgba(17, 23, 35, 0.55);
+  min-height: 274px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 20px;
+  gap: 12px;
+}
+
+.tpl-card-create:hover {
+  border-color: var(--accent);
+  background: rgba(47, 129, 247, 0.08);
+  transform: translateY(-2px);
+}
+
+.create-plus-circle {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-bright);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.tpl-card-create:hover .create-plus-circle {
+  background: var(--accent);
+  color: var(--accent-ink);
+  transform: scale(1.06);
+}
+
+.create-card-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.create-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  max-width: 240px;
+}
+
+.create-card-pill {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+}
+
+/* Saved Custom Model Pack Card cover */
+.tpl-custom-cover {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(47, 129, 247, 0.22), transparent 55%),
+    linear-gradient(145deg, #0e182c 0%, #070b14 100%);
+  text-align: center;
+}
+
+.tpl-custom-cover-count {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--accent-bright);
+  line-height: 1;
+}
+
+.tpl-custom-cover-label {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.tpl-custom-cover-folders {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 240px;
+}
+
+/* Custom Pack Modal */
+.custom-pack-modal-card {
+  max-width: 780px;
+}
+
+.custom-pack-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.custom-pack-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.cp-rows-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+
+.cp-rows-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-row {
+  display: grid;
+  grid-template-columns: 1fr 210px 34px;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+}
+
+.cp-row input,
+.cp-row select {
+  height: 35px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+  width: 100%;
+}
+
+.cp-row input:focus,
+.cp-row select:focus {
+  border-color: var(--accent);
+}
+
+.cp-row-remove {
+  height: 35px;
+  width: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cp-row-remove:hover {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--danger);
+}
+
+.cp-import-label {
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .custom-pack-meta-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cp-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .tpl-thumb {
   position: relative;
   aspect-ratio: 16 / 10;

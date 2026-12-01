@@ -790,6 +790,59 @@
       </div>
     </div>
 
+    <!-- ==================== CREATE / EDIT CUSTOM MODEL PACK MODAL ==================== -->
+    <div class="modal-backdrop" id="custom-pack-modal" hidden>
+      <div class="modal-card custom-pack-modal-card" role="dialog" aria-modal="true" aria-labelledby="custom-pack-modal-title">
+        <div class="modal-head">
+          <div>
+            <div class="modal-eyebrow mono">CUSTOM MODEL PACK · SAVED IN BROWSER</div>
+            <h2 class="modal-title" id="custom-pack-modal-title">สร้างชุดโมเดลของตัวเอง</h2>
+          </div>
+          <button type="button" class="btn btn-ghost icon-only" id="btn-close-custom-pack-modal" aria-label="Close">✕</button>
+        </div>
+        <form id="custom-pack-form" class="custom-pack-form">
+          <div class="modal-body">
+            <div class="custom-pack-meta-grid">
+              <div class="field-group">
+                <label for="cp-title">ชื่อชุดโมเดล <span class="accent">*</span></label>
+                <input type="text" id="cp-title" placeholder="เช่น My Flux Dev Set, Wan 2.2 งานลูกค้า" required autocomplete="off" />
+              </div>
+              <div class="field-group">
+                <label for="cp-desc">คำอธิบายสั้นๆ <span class="label-note">(ไม่บังคับ)</span></label>
+                <input type="text" id="cp-desc" placeholder="เช่น Checkpoint + VAE + Text Encoder ประจำ" autocomplete="off" />
+              </div>
+            </div>
+
+            <div class="cp-rows-header">
+              <div>
+                <strong>รายการลิงก์โมเดลจาก Hugging Face</strong>
+                <span class="muted"> (รองรับทั้งลิงก์ /blob/ และ /resolve/ — แนะนำโฟลเดอร์ให้อัตโนมัติ)</span>
+              </div>
+              <button type="button" class="btn btn-surface sm" id="btn-cp-add-row">+ เพิ่มลิงก์โมเดล</button>
+            </div>
+
+            <div class="cp-rows-list" id="cp-rows-list"></div>
+            <div class="inline-feedback error" id="cp-error" hidden></div>
+          </div>
+
+          <div class="modal-foot">
+            <div class="modal-foot-left">
+              <button type="button" class="btn btn-danger-ghost sm" id="btn-cp-delete" hidden>Delete Pack</button>
+              <button type="button" class="btn btn-ghost sm" id="btn-cp-export" title="ส่งออกเป็นไฟล์ JSON ไว้สำรอง/ย้ายเครื่อง">Export JSON</button>
+              <label class="btn btn-ghost sm cp-import-label" title="นำเข้าจากไฟล์ JSON">
+                Import JSON
+                <input type="file" id="cp-import-file" accept=".json,application/json" hidden />
+              </label>
+            </div>
+            <div class="modal-foot-right">
+              <button type="button" class="btn btn-ghost" id="btn-cp-cancel">ยกเลิก</button>
+              <button type="submit" class="btn btn-primary" id="btn-cp-save">บันทึกชุดโมเดล</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- ==================== TOAST STACK ==================== -->
     <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 

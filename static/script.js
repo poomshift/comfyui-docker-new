@@ -10,6 +10,8 @@ const state = {
   view: "templates",
   // Templates
   templates: [],
+  customPacks: [],
+  editingPackId: null,
   categories: [],
   activeCategory: "all",
   searchQuery: "",
@@ -389,6 +391,319 @@ async function runComfyAction(action) {
   }
 }
 
+const CUSTOM_PACKS_STORAGE_KEY = "comfy_custom_model_packs_v1";
+
+function loadCustomPacksFromStorage() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PACKS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      state.customPacks = parsed.filter((p) => p && p.id && p.title && Array.isArray(p.files));
+      return;
+    }
+  } catch (err) {
+    console.warn("Failed reading custom packs from localStorage:", err);
+  }
+  state.customPacks = [];
+}
+
+function saveCustomPacksToStorage() {
+  try {
+    localStorage.setItem(CUSTOM_PACKS_STORAGE_KEY, JSON.stringify(state.customPacks));
+  } catch (err) {
+    toast("ไม่สามารถบันทึกลงเบราว์เซอร์ได้ (พื้นที่ localStorage เต็ม)", "error");
+  }
+}
+
+function normalizeHfUrlClient(rawUrl) {
+  const cleaned = (rawUrl || "").trim();
+  if (!cleaned) return "";
+  try {
+    const u = new URL(cleaned);
+    const host = (u.hostname || "").toLowerCase();
+    if (host === "huggingface.co" || host === "hf.co") {
+      u.pathname = u.pathname.replace(/\/blob\//, "/resolve/");
+      u.search = "";
+      return u.toString();
+    }
+    return cleaned;
+  } catch {
+    return cleaned;
+  }
+}
+
+function extractFilenameFromUrl(url) {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split("/").filter(Boolean);
+    return decodeURIComponent(parts[parts.length - 1] || "");
+  } catch {
+    const parts = String(url || "").split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  }
+}
+
+function suggestModelDirectoryClient(pathOrUrl, fallback = "checkpoints") {
+  const low = String(pathOrUrl || "").toLowerCase();
+  const checks = [
+    ["latent_upscale", "latent_upscale_models"],
+    ["audio_encoder", "audio_encoders"],
+    ["clip_vision", "clip_vision"],
+    ["text_encoder", "text_encoders"],
+    ["diffusion_model", "diffusion_models"],
+    ["model_patch", "model_patches"],
+    ["upscale", "upscale_models"],
+    ["esrgan", "upscale_models"],
+    ["ultrasharp", "upscale_models"],
+    ["controlnet", "controlnet"],
+    ["ipadapter", "ipadapter"],
+    ["ip-adapter", "ipadapter"],
+    ["style_model", "style_models"],
+    ["/loras/", "loras"],
+    ["lora", "loras"],
+    ["/vae/", "vae"],
+    ["_vae", "vae"],
+    ["-vae", "vae"],
+    ["ae.safetensors", "vae"],
+    ["t5xxl", "text_encoders"],
+    ["umt5", "text_encoders"],
+    ["qwen_2.5", "text_encoders"],
+    ["qwen_3_", "text_encoders"],
+    ["clip_l", "text_encoders"],
+    ["clip_g", "text_encoders"],
+    ["/clip/", "clip"],
+    ["/unet/", "diffusion_models"],
+    ["unet", "diffusion_models"],
+    ["embedding", "embeddings"],
+    ["/checkpoints/", "checkpoints"],
+    ["checkpoint", "checkpoints"],
+  ];
+  for (const [needle, folder] of checks) {
+    if (low.includes(needle)) return folder;
+  }
+  if (low.endsWith(".gguf")) return "diffusion_models";
+  return fallback;
+}
+
+function isCustomPackName(name) {
+  return String(name || "").startsWith("custom:");
+}
+
+function getCustomPackByName(name) {
+  const id = String(name || "").replace(/^custom:/, "");
+  return state.customPacks.find((p) => p.id === id) || null;
+}
+
+function isModelInstalledOnDisk(directory, filename) {
+  const cats = state.libraryModels?.categories || {};
+  const targetName = String(filename || "").toLowerCase();
+  if (!targetName) return false;
+
+  const siblings = {
+    diffusion_models: ["diffusion_models", "unet"],
+    unet: ["unet", "diffusion_models"],
+    text_encoders: ["text_encoders", "clip"],
+    clip: ["clip", "text_encoders"],
+  };
+  const topDir = String(directory || "").split("/")[0];
+  const dirsToCheck = siblings[topDir] || [topDir];
+  for (const d of dirsToCheck) {
+    const items = cats[d] || [];
+    if (items.some((m) => (m.name || "").toLowerCase() === targetName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function customPackToTemplateObj(pack) {
+  const uniqueFolders = Array.from(new Set((pack.files || []).map((f) => f.directory).filter(Boolean)));
+  return {
+    name: `custom:${pack.id}`,
+    customPackId: pack.id,
+    isCustom: true,
+    title: pack.title,
+    description: pack.description || `ชุดโมเดลส่วนตัว (${pack.files.length} ไฟล์จาก Hugging Face)`,
+    categoryId: "custom-packs",
+    categoryTitle: "My Pack",
+    categoryGroup: "Custom",
+    type: "custom",
+    tags: uniqueFolders,
+    models: uniqueFolders.map((f) => `models/${f}`),
+    sizeBytes: 0,
+    usage: 999999,
+    date: pack.updatedAt || pack.createdAt || "",
+    files: pack.files || [],
+  };
+}
+
+function createCustomPackRowEl(url = "", directory = "checkpoints") {
+  const row = document.createElement("div");
+  row.className = "cp-row";
+  const dirs = BOOT.modelDirectories || [];
+  const optionsHtml = dirs
+    .map(
+      (d) =>
+        `<option value="${escapeHtml(d.id)}" ${d.id === directory ? "selected" : ""}>models/${escapeHtml(d.id)} (${escapeHtml(d.label)})</option>`
+    )
+    .join("");
+
+  row.innerHTML = `
+    <input type="url" class="cp-url-input" value="${escapeHtml(url)}" placeholder="https://huggingface.co/org/repo/resolve/main/model.safetensors" required />
+    <select class="cp-dir-select" aria-label="Destination folder">${optionsHtml}</select>
+    <button type="button" class="cp-row-remove" title="ลบแถวนี้">✕</button>
+  `;
+
+  const urlInput = row.querySelector(".cp-url-input");
+  const dirSelect = row.querySelector(".cp-dir-select");
+  let userChangedDir = Boolean(url);
+  dirSelect.addEventListener("change", () => {
+    userChangedDir = true;
+  });
+  urlInput.addEventListener("input", () => {
+    if (!userChangedDir && urlInput.value.trim()) {
+      const suggested = suggestModelDirectoryClient(urlInput.value.trim(), dirSelect.value);
+      if (Array.from(dirSelect.options).some((o) => o.value === suggested)) {
+        dirSelect.value = suggested;
+      }
+    }
+  });
+  row.querySelector(".cp-row-remove").addEventListener("click", () => {
+    const list = $("cp-rows-list");
+    if (list.children.length > 1) {
+      row.remove();
+    } else {
+      urlInput.value = "";
+    }
+  });
+  return row;
+}
+
+function openCustomPackModal(packId = null) {
+  const existing = packId ? state.customPacks.find((p) => p.id === packId) : null;
+  state.editingPackId = existing ? existing.id : null;
+
+  $("custom-pack-modal-title").textContent = existing
+    ? "แก้ไขชุดโมเดลของตัวเอง"
+    : "สร้างชุดโมเดลของตัวเอง";
+  $("cp-title").value = existing ? existing.title : "";
+  $("cp-desc").value = existing ? existing.description || "" : "";
+  $("cp-error").hidden = true;
+  $("btn-cp-delete").hidden = !existing;
+  $("btn-cp-save").textContent = existing ? "บันทึกการแก้ไข" : "บันทึกชุดโมเดล";
+
+  const rowsWrap = $("cp-rows-list");
+  rowsWrap.innerHTML = "";
+  if (existing && existing.files?.length) {
+    for (const f of existing.files) {
+      rowsWrap.appendChild(createCustomPackRowEl(f.url, f.directory));
+    }
+  } else {
+    rowsWrap.appendChild(createCustomPackRowEl("", "diffusion_models"));
+  }
+
+  $("custom-pack-modal").hidden = false;
+  setTimeout(() => $("cp-title").focus(), 40);
+}
+
+function handleSaveCustomPack(e) {
+  e.preventDefault();
+  const title = $("cp-title").value.trim();
+  const description = $("cp-desc").value.trim();
+  const errEl = $("cp-error");
+  errEl.hidden = true;
+
+  if (!title) {
+    errEl.textContent = "กรุณาตั้งชื่อชุดโมเดลครับ";
+    errEl.hidden = false;
+    return;
+  }
+
+  const rows = Array.from($("cp-rows-list").querySelectorAll(".cp-row"));
+  const files = [];
+  const seen = new Set();
+
+  for (const row of rows) {
+    const rawUrl = row.querySelector(".cp-url-input").value.trim();
+    const dir = row.querySelector(".cp-dir-select").value;
+    if (!rawUrl) continue;
+
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      errEl.textContent = `ลิงก์ไม่ถูกต้อง: ${rawUrl}`;
+      errEl.hidden = false;
+      return;
+    }
+
+    const host = (parsed.hostname || "").toLowerCase();
+    if (host !== "huggingface.co" && host !== "hf.co") {
+      errEl.textContent = `กรุณาใส่ลิงก์จาก huggingface.co หรือ hf.co เท่านั้น (${rawUrl})`;
+      errEl.hidden = false;
+      return;
+    }
+
+    const normalizedUrl = normalizeHfUrlClient(rawUrl);
+    const filename = extractFilenameFromUrl(normalizedUrl);
+    if (!filename || !filename.includes(".")) {
+      errEl.textContent = `ลิงก์ต้องชี้ไปที่ไฟล์โมเดลโดยตรง เช่น .../resolve/main/model.safetensors (${rawUrl})`;
+      errEl.hidden = false;
+      return;
+    }
+
+    const key = `${dir}/${filename.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    files.push({
+      name: filename,
+      url: normalizedUrl,
+      directory: dir,
+    });
+  }
+
+  if (!files.length) {
+    errEl.textContent = "กรุณาเพิ่มลิงก์โมเดลจาก Hugging Face อย่างน้อย 1 ไฟล์ครับ";
+    errEl.hidden = false;
+    return;
+  }
+
+  const now = new Date().toISOString().slice(0, 10);
+  if (state.editingPackId) {
+    const idx = state.customPacks.findIndex((p) => p.id === state.editingPackId);
+    if (idx >= 0) {
+      state.customPacks[idx] = {
+        ...state.customPacks[idx],
+        title,
+        description,
+        files,
+        updatedAt: now,
+      };
+    }
+    toast(`อัปเดตชุดโมเดล "${title}" แล้ว (${files.length} ไฟล์)`, "success");
+  } else {
+    const id = `pack_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    state.customPacks.unshift({
+      id,
+      title,
+      description,
+      files,
+      createdAt: now,
+      updatedAt: now,
+    });
+    toast(`สร้างชุดโมเดล "${title}" แล้ว (${files.length} ไฟล์) — บันทึกในเบราว์เซอร์เรียบร้อย`, "success");
+  }
+
+  saveCustomPacksToStorage();
+  $("custom-pack-modal").hidden = true;
+  renderCategories();
+  renderTemplateGrid();
+  if (state.selectedTemplates.size > 0) {
+    updateSelectionDock();
+  }
+}
+
 /* ==================== WORKFLOW TEMPLATES ==================== */
 async function loadTemplates(forceRefresh = false) {
   const grid = $("template-grid");
@@ -411,44 +726,58 @@ async function loadTemplates(forceRefresh = false) {
 
 function renderCategories() {
   const wrap = $("template-categories");
-  const allBtn = `<button type="button" class="cat-pill ${state.activeCategory === "all" ? "active" : ""}" data-cat="all">All <span class="count mono">${state.templates.length}</span></button>`;
+  const customCount = state.customPacks.length;
+  const totalAll = state.templates.length + customCount;
+  const allBtn = `<button type="button" class="cat-pill ${state.activeCategory === "all" ? "active" : ""}" data-cat="all">All <span class="count mono">${totalAll}</span></button>`;
+  const customBtn =
+    customCount > 0
+      ? `<button type="button" class="cat-pill ${state.activeCategory === "custom-packs" ? "active" : ""}" data-cat="custom-packs">My Packs <span class="count mono">${customCount}</span></button>`
+      : "";
   const catBtns = state.categories
     .map(
       (c) =>
         `<button type="button" class="cat-pill ${state.activeCategory === c.id ? "active" : ""}" data-cat="${escapeHtml(c.id)}">${escapeHtml(c.title)} <span class="count mono">${c.count}</span></button>`
     )
     .join("");
-  wrap.innerHTML = allBtn + catBtns;
+  wrap.innerHTML = allBtn + customBtn + catBtns;
+  $("nav-count-templates").textContent = String(totalAll);
 }
 
 function getFilteredTemplates() {
   const q = state.searchQuery.trim().toLowerCase();
-  let list = state.templates.filter((t) => {
-    if (state.activeCategory !== "all" && t.categoryId !== state.activeCategory) {
-      return false;
-    }
-    if (!q) return true;
-    const hay = `${t.title} ${t.name} ${t.description} ${(t.tags || []).join(" ")} ${(t.models || []).join(" ")}`.toLowerCase();
-    return hay.includes(q);
-  });
+  const customAsTemplates = state.customPacks.map(customPackToTemplateObj);
+
+  const filterList = (sourceList) =>
+    sourceList.filter((t) => {
+      if (state.activeCategory !== "all" && t.categoryId !== state.activeCategory) {
+        return false;
+      }
+      if (!q) return true;
+      const fileNames = (t.files || []).map((f) => `${f.name} ${f.directory}`).join(" ");
+      const hay = `${t.title} ${t.name} ${t.description} ${(t.tags || []).join(" ")} ${(t.models || []).join(" ")} ${fileNames}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+  const filteredCustom = filterList(customAsTemplates);
+  const filteredOfficial = filterList(state.templates);
 
   switch (state.sortBy) {
     case "newest":
-      list.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      filteredOfficial.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
       break;
     case "size_asc":
-      list.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
+      filteredOfficial.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
       break;
     case "size_desc":
-      list.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+      filteredOfficial.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
       break;
     case "name":
-      list.sort((a, b) => a.title.localeCompare(b.title));
+      filteredOfficial.sort((a, b) => a.title.localeCompare(b.title));
       break;
     default:
-      list.sort((a, b) => (b.usage || 0) - (a.usage || 0));
+      filteredOfficial.sort((a, b) => (b.usage || 0) - (a.usage || 0));
   }
-  return list;
+  return [...filteredCustom, ...filteredOfficial];
 }
 
 function renderTemplateGrid() {
@@ -456,16 +785,65 @@ function renderTemplateGrid() {
   const filtered = getFilteredTemplates();
   $("template-result-count").textContent = `${filtered.length} workflows`;
 
+  const createCardHtml = `
+    <article class="tpl-card tpl-card-create" id="card-create-custom-pack" role="button" tabindex="0" title="สร้างชุดโมเดลจากลิงก์ Hugging Face เก็บไว้ในเบราว์เซอร์">
+      <div class="create-plus-circle" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
+      </div>
+      <h3 class="create-card-title">สร้างชุดโมเดลของตัวเอง</h3>
+      <p class="create-card-desc">รวมลิงก์โมเดลจาก Hugging Face พร้อมเลือกโฟลเดอร์ กดเลือกโหลดซ้ำได้ในคลิกเดียว</p>
+      <span class="create-card-pill mono">Saved in Browser</span>
+    </article>
+  `;
+
   if (!filtered.length) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column: 1/-1;"><strong>ไม่พบ Workflow ที่ตรงกับคำค้นหา</strong><span>ลองค้นหาด้วยชื่อโมเดล เช่น Flux, Wan, LTX, Qwen, Z-Image หรือรีเซ็ตหมวดหมู่</span></div>`;
+    grid.innerHTML =
+      createCardHtml +
+      `<div class="empty-state" style="grid-column: 2/-1;"><strong>ไม่พบ Workflow ที่ตรงกับคำค้นหา</strong><span>ลองค้นหาด้วยชื่อโมเดล เช่น Flux, Wan, LTX, Qwen, Z-Image หรือสร้างชุดโมเดลของตัวเอง</span></div>`;
     $("template-load-more-wrap").hidden = true;
     return;
   }
 
   const slice = filtered.slice(0, state.visibleLimit);
-  grid.innerHTML = slice
+  const cardsHtml = slice
     .map((tpl) => {
       const isSelected = state.selectedTemplates.has(tpl.name);
+
+      if (tpl.isCustom) {
+        const fileCount = (tpl.files || []).length;
+        const folderPills = (tpl.tags || [])
+          .slice(0, 3)
+          .map((f) => `<span class="tag-pill mono">${escapeHtml(f)}</span>`)
+          .join("");
+        return `
+          <article class="tpl-card is-custom-pack ${isSelected ? "selected" : ""}" data-tpl="${escapeHtml(tpl.name)}">
+            <div class="tpl-thumb">
+              <div class="tpl-custom-cover">
+                <div class="tpl-custom-cover-count mono">${fileCount}</div>
+                <div class="tpl-custom-cover-label mono">HF MODEL${fileCount > 1 ? "S" : ""}</div>
+                <div class="tpl-custom-cover-folders">${folderPills}</div>
+              </div>
+              <span class="tpl-cat-badge" style="border-color: var(--accent-border); color: var(--accent-bright);">My Pack</span>
+              <span class="tpl-check" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              </span>
+              <span class="tpl-size-badge mono">${fileCount} file${fileCount > 1 ? "s" : ""}</span>
+            </div>
+            <div class="tpl-body">
+              <h3 class="tpl-title" title="${escapeHtml(tpl.title)}">${escapeHtml(tpl.title)}</h3>
+              <p class="tpl-desc">${escapeHtml(tpl.description)}</p>
+              <div class="tpl-foot">
+                <div class="tpl-tags"><span class="tag-pill accent">Browser Saved</span></div>
+                <div class="tpl-card-actions">
+                  <button type="button" class="tpl-inspect-btn" data-edit-pack="${escapeHtml(tpl.customPackId)}" title="แก้ไขชุดโมเดลนี้">Edit</button>
+                  <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}" title="ดูรายชื่อไฟล์และดาวน์โหลด">Files</button>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }
+
       const modelChips = (tpl.models?.length ? tpl.models : tpl.tags || [])
         .slice(0, 2)
         .map((m) => `<span class="tag-pill">${escapeHtml(m)}</span>`)
@@ -501,6 +879,8 @@ function renderTemplateGrid() {
       `;
     })
     .join("");
+
+  grid.innerHTML = createCardHtml + cardsHtml;
 
   // Attach graceful image error fallback
   grid.querySelectorAll(".tpl-thumb img").forEach((img) => {
@@ -555,6 +935,9 @@ function updateSelectionDock() {
   dock.hidden = state.view !== "templates";
   const chipsWrap = $("dock-workflow-chips");
   const tplMap = new Map(state.templates.map((t) => [t.name, t]));
+  for (const cp of state.customPacks) {
+    tplMap.set(`custom:${cp.id}`, customPackToTemplateObj(cp));
+  }
   chipsWrap.innerHTML = names
     .map((n) => {
       const title = tplMap.get(n)?.title || n;
@@ -571,13 +954,79 @@ function updateSelectionDock() {
 
 async function resolveSelectedTemplates(names) {
   try {
-    const plan = await apiFetch("/api/templates/resolve", {
-      method: "POST",
-      body: JSON.stringify({ names }),
-    });
+    const officialNames = names.filter((n) => !isCustomPackName(n));
+    const customNames = names.filter((n) => isCustomPackName(n));
+
+    let officialPlan = { workflows: [], files: [], summary: { workflowCount: 0, totalFiles: 0, installedFiles: 0, toDownloadFiles: 0, estimatedBytes: 0 } };
+    if (officialNames.length > 0) {
+      officialPlan = await apiFetch("/api/templates/resolve", {
+        method: "POST",
+        body: JSON.stringify({ names: officialNames }),
+      });
+    }
 
     // Guard against stale response if user cleared selection mid-flight
     if (state.selectedTemplates.size === 0) return;
+
+    // Merge official resolved files + custom pack files with deduplication
+    const dedup = new Map();
+    for (const f of officialPlan.files || []) {
+      const key = `${f.directory}/${f.name.toLowerCase()}`;
+      dedup.set(key, { ...f, usedBy: [...(f.usedBy || [])] });
+    }
+
+    const mergedWorkflows = [...(officialPlan.workflows || [])];
+    for (const cname of customNames) {
+      const pack = getCustomPackByName(cname);
+      if (!pack) continue;
+      let packInstalled = 0;
+      for (const f of pack.files || []) {
+        const installed = isModelInstalledOnDisk(f.directory, f.name);
+        if (installed) packInstalled++;
+        const key = `${f.directory}/${f.name.toLowerCase()}`;
+        if (!dedup.has(key)) {
+          dedup.set(key, {
+            id: `${f.directory}/${f.name}`,
+            name: f.name,
+            directory: f.directory,
+            url: normalizeHfUrlClient(f.url),
+            installed,
+            installedSizeBytes: 0,
+            usedBy: [pack.title],
+          });
+        } else {
+          const entry = dedup.get(key);
+          if (!entry.usedBy.includes(pack.title)) {
+            entry.usedBy.push(pack.title);
+          }
+        }
+      }
+      mergedWorkflows.push({
+        name: cname,
+        title: pack.title,
+        sizeBytes: 0,
+        modelCount: (pack.files || []).length,
+        installedCount: packInstalled,
+        error: null,
+      });
+    }
+
+    const mergedFiles = Array.from(dedup.values()).sort(
+      (a, b) => Number(a.installed) - Number(b.installed) || a.directory.localeCompare(b.directory) || a.name.localeCompare(b.name)
+    );
+    const installedFiles = mergedFiles.filter((f) => f.installed).length;
+
+    const plan = {
+      workflows: mergedWorkflows,
+      files: mergedFiles,
+      summary: {
+        workflowCount: mergedWorkflows.length,
+        totalFiles: mergedFiles.length,
+        installedFiles,
+        toDownloadFiles: mergedFiles.length - installedFiles,
+        estimatedBytes: officialPlan.summary?.estimatedBytes || 0,
+      },
+    };
 
     state.resolvedPlan = plan;
     state.selectedFileIds = new Set(
@@ -678,7 +1127,7 @@ function renderDockPlan() {
   const dlBtn = $("btn-dock-download");
 
   const selectedNames = Array.from(state.selectedTemplates);
-  if (selectedNames.length === 1) {
+  if (selectedNames.length === 1 && !isCustomPackName(selectedNames[0])) {
     openComfyBtn.href = buildComfyTemplateUrl(selectedNames[0]);
     openComfyBtn.hidden = false;
   } else {
@@ -959,15 +1408,22 @@ function renderModalFilesAndStatus() {
 }
 
 async function openTemplateModal(name) {
-  const tpl = state.templates.find((t) => t.name === name);
+  const customPack = isCustomPackName(name) ? getCustomPackByName(name) : null;
+  const tpl = customPack ? customPackToTemplateObj(customPack) : state.templates.find((t) => t.name === name);
   if (!tpl) return;
   state.modalTemplate = tpl;
   state.modalResolved = null;
 
-  $("modal-tpl-cat").textContent = `${tpl.categoryGroup} · ${tpl.categoryTitle}`;
+  $("modal-tpl-cat").textContent = customPack
+    ? "CUSTOM MODEL PACK · SAVED IN BROWSER"
+    : `${tpl.categoryGroup} · ${tpl.categoryTitle}`;
   $("modal-tpl-title").textContent = tpl.title;
   $("modal-tpl-desc").textContent = tpl.description || "Official ComfyUI workflow template";
-  $("modal-tpl-size").textContent = tpl.sizeBytes ? `Est. ${formatBytes(tpl.sizeBytes)}` : "";
+  $("modal-tpl-size").textContent = customPack
+    ? `${(customPack.files || []).length} files`
+    : tpl.sizeBytes
+      ? `Est. ${formatBytes(tpl.sizeBytes)}`
+      : "";
   $("modal-tpl-tags").innerHTML = [...(tpl.models || []), ...(tpl.tags || [])]
     .slice(0, 8)
     .map((tag) => `<span class="tag-pill">${escapeHtml(tag)}</span>`)
@@ -984,15 +1440,34 @@ async function openTemplateModal(name) {
 
   const openComfyBtn = $("modal-tpl-open-comfy");
   if (openComfyBtn) {
-    openComfyBtn.href = buildComfyTemplateUrl(name);
+    if (customPack) {
+      openComfyBtn.hidden = true;
+    } else {
+      openComfyBtn.hidden = false;
+      openComfyBtn.href = buildComfyTemplateUrl(name);
+    }
   }
 
   $("btn-modal-toggle-select").textContent = state.selectedTemplates.has(name)
     ? "Remove from Selection"
     : "Add to Selection";
   $("btn-modal-download-now").disabled = true;
-  $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">กำลังดึงรายชื่อโมเดลจาก Official Template...</span></div>`;
+  $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">กำลังดึงรายชื่อโมเดล...</span></div>`;
   $("template-modal").hidden = false;
+
+  if (customPack) {
+    const files = (customPack.files || []).map((f) => ({
+      id: `${f.directory}/${f.name}`,
+      name: f.name,
+      directory: f.directory,
+      url: normalizeHfUrlClient(f.url),
+      installed: isModelInstalledOnDisk(f.directory, f.name),
+      usedBy: [customPack.title],
+    }));
+    state.modalResolved = { files };
+    renderModalFilesAndStatus();
+    return;
+  }
 
   try {
     const res = await apiFetch("/api/templates/resolve", {
@@ -1994,6 +2469,16 @@ function bindEvents() {
     renderTemplateGrid();
   });
   $("template-grid").addEventListener("click", (e) => {
+    if (e.target.closest("#card-create-custom-pack")) {
+      openCustomPackModal(null);
+      return;
+    }
+    const editPackBtn = e.target.closest("[data-edit-pack]");
+    if (editPackBtn) {
+      e.stopPropagation();
+      openCustomPackModal(editPackBtn.dataset.editPack);
+      return;
+    }
     const openLink = e.target.closest("[data-open-tpl]");
     if (openLink) {
       e.preventDefault();
@@ -2007,9 +2492,106 @@ function bindEvents() {
       openTemplateModal(inspectBtn.dataset.inspectTpl);
       return;
     }
-    const card = e.target.closest(".tpl-card");
+    const card = e.target.closest(".tpl-card[data-tpl]");
     if (card) {
       toggleTemplateSelection(card.dataset.tpl);
+    }
+  });
+  $("template-grid").addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest("#card-create-custom-pack")) {
+      e.preventDefault();
+      openCustomPackModal(null);
+    }
+  });
+
+  // Custom Model Pack Modal bindings
+  $("btn-close-custom-pack-modal").addEventListener("click", () => ($("custom-pack-modal").hidden = true));
+  $("btn-cp-cancel").addEventListener("click", () => ($("custom-pack-modal").hidden = true));
+  $("custom-pack-modal").addEventListener("click", (e) => {
+    if (e.target === $("custom-pack-modal")) $("custom-pack-modal").hidden = true;
+  });
+  $("btn-cp-add-row").addEventListener("click", () => {
+    const list = $("cp-rows-list");
+    const row = createCustomPackRowEl("", "diffusion_models");
+    list.appendChild(row);
+    row.querySelector(".cp-url-input")?.focus();
+  });
+  $("custom-pack-form").addEventListener("submit", handleSaveCustomPack);
+  $("btn-cp-delete").addEventListener("click", () => {
+    if (!state.editingPackId) return;
+    const btn = $("btn-cp-delete");
+    if (!btn.classList.contains("confirming")) {
+      btn.classList.add("confirming");
+      btn.textContent = "ยืนยันการลบ?";
+      setTimeout(() => {
+        btn.classList.remove("confirming");
+        btn.textContent = "Delete Pack";
+      }, 3500);
+      return;
+    }
+    const delKey = `custom:${state.editingPackId}`;
+    state.customPacks = state.customPacks.filter((p) => p.id !== state.editingPackId);
+    state.selectedTemplates.delete(delKey);
+    saveCustomPacksToStorage();
+    btn.classList.remove("confirming");
+    btn.textContent = "Delete Pack";
+    $("custom-pack-modal").hidden = true;
+    renderCategories();
+    renderTemplateGrid();
+    updateSelectionDock();
+    toast("ลบชุดโมเดลออกจากเบราว์เซอร์แล้ว");
+  });
+  $("btn-cp-export").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(state.customPacks, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "comfyui_custom_model_packs.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast(`ส่งออกชุดโมเดล ${state.customPacks.length} รายการเป็น JSON แล้ว`, "success");
+  });
+  $("cp-import-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = JSON.parse(text);
+      const list = Array.isArray(imported) ? imported : [imported];
+      let added = 0;
+      for (const item of list) {
+        if (!item || !item.title || !Array.isArray(item.files) || !item.files.length) continue;
+        const cleanFiles = item.files
+          .filter((f) => f && f.url)
+          .map((f) => {
+            const url = normalizeHfUrlClient(f.url);
+            const name = f.name || extractFilenameFromUrl(url);
+            return { name, url, directory: f.directory || suggestModelDirectoryClient(url, "checkpoints") };
+          })
+          .filter((f) => f.name);
+        if (!cleanFiles.length) continue;
+        state.customPacks.unshift({
+          id: `pack_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          title: String(item.title).trim(),
+          description: String(item.description || "").trim(),
+          files: cleanFiles,
+          createdAt: new Date().toISOString().slice(0, 10),
+          updatedAt: new Date().toISOString().slice(0, 10),
+        });
+        added++;
+      }
+      if (added > 0) {
+        saveCustomPacksToStorage();
+        $("custom-pack-modal").hidden = true;
+        renderCategories();
+        renderTemplateGrid();
+        toast(`นำเข้าชุดโมเดลสำเร็จ ${added} รายการ`, "success");
+      } else {
+        toast("ไม่พบข้อมูลชุดโมเดลที่ถูกต้องในไฟล์ JSON", "error");
+      }
+    } catch (err) {
+      toast(`อ่านไฟล์ JSON ไม่สำเร็จ: ${err.message}`, "error");
+    } finally {
+      e.target.value = "";
     }
   });
   $("btn-load-more-templates").addEventListener("click", () => {
@@ -2023,7 +2605,8 @@ function bindEvents() {
       e.preventDefault();
       $("template-search").focus();
     } else if (e.key === "Escape") {
-      if (!$("missing-warn-modal").hidden) $("missing-warn-modal").hidden = true;
+      if (!$("custom-pack-modal").hidden) $("custom-pack-modal").hidden = true;
+      else if (!$("missing-warn-modal").hidden) $("missing-warn-modal").hidden = true;
       else if (!$("template-modal").hidden) $("template-modal").hidden = true;
     }
   });
@@ -2399,6 +2982,9 @@ function bindEvents() {
 }
 
 function init() {
+  // Load user-created Custom Model Packs from browser storage
+  loadCustomPacksFromStorage();
+
   // Opt-in key storage with Clear button (unchecked by default)
   setupKeyStorageControl("civitai_api_key", "civitai-key", "civitai-remember", "btn-civitai-clear-key", "Civitai API Key");
   setupKeyStorageControl("hf_token", "hf-token", "hf-remember", "btn-hf-clear-key", "HF Access Token");
