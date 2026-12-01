@@ -50,7 +50,7 @@ _PINNED_PRESETS: List[Dict[str, Any]] = [
     {
         "name": "course_minimax_h3",
         "title": "Minimax H3 (ComfyUI for AI Video Course)",
-        "description": "สำหรับใช้เรียนในคอร์ส",
+        "description": "สำหรับใช้เรียนในคอร์ส ComfyUI for AI Video",
         "categoryId": "video",
         "categoryTitle": "Course",
         "categoryGroup": "Featured",
