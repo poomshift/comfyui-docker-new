@@ -790,9 +790,8 @@ function renderTemplateGrid() {
       <div class="create-plus-circle" aria-hidden="true">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
       </div>
-      <h3 class="create-card-title">สร้างชุดโมเดลของตัวเอง</h3>
-      <p class="create-card-desc">รวมลิงก์โมเดลจาก Hugging Face พร้อมเลือกโฟลเดอร์ กดเลือกโหลดซ้ำได้ในคลิกเดียว</p>
-      <span class="create-card-pill mono">Saved in Browser</span>
+      <h3 class="create-card-title">สร้างชุดโมเดลเอง</h3>
+      <p class="create-card-desc">รวมลิงก์ Hugging Face ไว้กดโหลดซ้ำ</p>
     </article>
   `;
 
