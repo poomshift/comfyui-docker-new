@@ -855,9 +855,11 @@ function renderTemplateGrid() {
         .join("");
 
       const sizeText = tpl.isPreset ? "10 models" : tpl.sizeBytes > 0 ? `~${formatBytes(tpl.sizeBytes)}` : "Auto";
-      const thumbHtml = tpl.thumbnailUrl
-        ? `<img src="${escapeHtml(tpl.thumbnailUrl)}" alt="${escapeHtml(tpl.title)}" loading="lazy" data-fallback-cat="${escapeHtml(tpl.categoryTitle)}" data-fallback-model="${escapeHtml((tpl.models || [])[0] || tpl.title)}" />`
-        : `<div class="tpl-thumb-fallback"><span class="fallback-type mono">${escapeHtml(tpl.categoryTitle)}</span><span class="fallback-model">${escapeHtml((tpl.models || [])[0] || tpl.title)}</span></div>`;
+      const thumbHtml = tpl.videoUrl
+        ? `<video src="${escapeHtml(tpl.videoUrl)}" poster="${escapeHtml(tpl.thumbnailUrl || "")}" autoplay loop muted playsinline preload="metadata"></video>`
+        : tpl.thumbnailUrl
+          ? `<img src="${escapeHtml(tpl.thumbnailUrl)}" alt="${escapeHtml(tpl.title)}" loading="lazy" data-fallback-cat="${escapeHtml(tpl.categoryTitle)}" data-fallback-model="${escapeHtml((tpl.models || [])[0] || tpl.title)}" />`
+          : `<div class="tpl-thumb-fallback"><span class="fallback-type mono">${escapeHtml(tpl.categoryTitle)}</span><span class="fallback-model">${escapeHtml((tpl.models || [])[0] || tpl.title)}</span></div>`;
 
       return `
         <article class="tpl-card ${tpl.pinned ? "is-pinned" : ""} ${isSelected ? "selected" : ""}" data-tpl="${escapeHtml(tpl.name)}">
