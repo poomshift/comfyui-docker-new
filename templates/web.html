@@ -1,272 +1,618 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="th">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ComfyUI Runpod By PromptAlchemist</title>
+    <title>ComfyUI Studio v2.0 — PromptAlchemist</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link href="/static/style.css" rel="stylesheet" />
+    <link rel="stylesheet" href="/static/style.css" />
   </head>
   <body>
-    <div class="wrap">
-      <a
-        href="https://www.facebook.com/PromptAlchemist"
-        target="_blank"
-        class="banner"
-      >
-        <img src="/static/banner.jpg" alt="PromptAlchemist Banner" />
-      </a>
-      <a
-        href="https://www.alchemistskill.com/courses/comfyui-fundamentals"
-        target="_blank"
-        class="banner"
-      >
-        <img src="/static/ads.jpg" alt="ComfyUI Fundamentals Course" />
-      </a>
-      <a
-        href="https://www.alchemistskill.com/courses/comfyui-for-ai-video"
-        target="_blank"
-        class="banner"
-      >
-        <img src="/static/ads2.jpg" alt="ComfyUI For AI Video Course" />
-      </a>
-      <header>
-        <div class="controls">
-          <a href="{{ proxy_url }}" target="_blank" class="button success"
-            >Open ComfyUI</a
-          >
-          <a href="{{ jupyter_url }}" target="_blank" class="button orange"
-            >Open JupyterLab</a
-          >
-          <a href="/download/outputs" class="button">Download Outputs</a>
+    <div class="app-shell">
+      <!-- ==================== TOP COMMAND BAR ==================== -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <a href="https://www.facebook.com/PromptAlchemist" target="_blank" rel="noopener" class="brand" title="PromptAlchemist">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <rect x="2.5" y="2.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2" />
+                <rect x="14.5" y="2.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2" />
+                <rect x="8.5" y="14.5" width="7" height="7" rx="1.5" fill="currentColor" />
+                <path d="M9.5 6H14.5M6 9.5V12.5C6 13.6 6.9 14.5 8 14.5H8.5M18 9.5V12.5C18 13.6 17.1 14.5 16 14.5H15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span class="brand-name">PromptAlchemist</span>
+            <span class="brand-version mono">2.0</span>
+          </a>
+
+          <div class="status-pill" id="comfy-status-pill" title="ComfyUI Process Status">
+            <span class="status-led" id="comfy-status-led"></span>
+            <span class="status-label" id="comfy-status-text">Checking...</span>
+          </div>
+        </div>
+
+        <div class="topbar-telemetry" id="telemetry-strip">
+          <div class="telemetry-item" id="gpu-telemetry" title="GPU Memory & Utilization">
+            <span class="telemetry-key">GPU</span>
+            <span class="telemetry-val mono" id="gpu-text">Detecting...</span>
+            <span class="micro-bar"><span class="micro-bar-fill" id="gpu-bar"></span></span>
+          </div>
+          <div class="telemetry-divider"></div>
+          <div class="telemetry-item" id="disk-telemetry" title="Workspace Disk Space">
+            <span class="telemetry-key">DISK</span>
+            <span class="telemetry-val mono" id="disk-text">-- GB free</span>
+            <span class="micro-bar"><span class="micro-bar-fill" id="disk-bar"></span></span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <a href="{{ proxy_url }}" target="_blank" rel="noopener" class="btn btn-primary" id="btn-open-comfyui">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+            <span>Open ComfyUI</span>
+          </a>
+
+          <a href="{{ jupyter_url }}" target="_blank" rel="noopener" class="btn btn-surface" id="btn-open-jupyter">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></svg>
+            <span>JupyterLab</span>
+          </a>
+
+          <div class="split-btn" id="restart-split">
+            <button type="button" class="btn btn-surface split-main" id="btn-restart-comfyui" title="Restart ComfyUI process">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" /></svg>
+              <span>Restart</span>
+            </button>
+            <button type="button" class="btn btn-surface split-caret" id="btn-comfy-menu" aria-label="ComfyUI process options" aria-expanded="false">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+
+            <div class="popover-menu" id="comfy-popover" hidden>
+              <div class="popover-header">ComfyUI Process Control</div>
+              <button type="button" class="popover-item" id="menu-comfy-restart">
+                <span>Restart ComfyUI</span>
+                <span class="mono muted">SIG -> UP</span>
+              </button>
+              <button type="button" class="popover-item" id="menu-comfy-start">
+                <span>Start ComfyUI</span>
+                <span class="mono muted">:8188</span>
+              </button>
+              <button type="button" class="popover-item danger" id="menu-comfy-stop">
+                <span>Stop ComfyUI</span>
+                <span class="mono muted">FREE VRAM</span>
+              </button>
+              <div class="popover-sep"></div>
+              <label class="popover-toggle">
+                <span>SageAttention flag</span>
+                <input type="checkbox" id="toggle-sage-attention" />
+              </label>
+            </div>
+          </div>
+
+          <a href="/download/outputs" class="btn btn-ghost icon-only" title="Download all ComfyUI outputs (.zip)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" x2="12" y1="15" y2="3" /></svg>
+          </a>
         </div>
       </header>
 
-      <div class="section">
-        <div class="section-title">Pre-installed</div>
-        <div class="collapsible">
-          <div
-            class="collapsible-header"
-            onclick="this.parentElement.classList.toggle('open')"
-          >
-            <span>Custom Nodes ({{ custom_nodes|length }})</span>
-            <span class="toggle-icon">▼</span>
-          </div>
-          <div class="collapsible-content">
-            <ul class="node-list">
-              {% if custom_nodes %} {% for node in custom_nodes %}
-              <li>{{ node.name }}</li>
-              {% endfor %} {% else %}
-              <li>No custom nodes installed</li>
-              {% endif %}
-            </ul>
-          </div>
-        </div>
+      <!-- ==================== MAIN WORKSPACE ==================== -->
+      <div class="workspace-body">
+        <!-- LEFT NAVIGATION RAIL -->
+        <aside class="nav-rail">
+          <nav class="nav-list" aria-label="Dashboard sections">
+            <div class="nav-section-label">STUDIO</div>
 
-        <div class="collapsible">
-          <div
-            class="collapsible-header"
-            onclick="this.parentElement.classList.toggle('open')"
-          >
-            <span>Installed Models ({{ total_models }})</span>
-            <span class="toggle-icon">▼</span>
-          </div>
-          <div class="collapsible-content">
-            {% if models %} {% for category, items in models.items() %} {% if
-            items %}
-            <div class="category-name">{{ category }} ({{ items|length }})</div>
-            <ul class="model-list">
-              {% for model in items %}
-              <li>{{ model.name }}</li>
-              {% endfor %}
-            </ul>
-            {% endif %} {% endfor %} {% else %}
-            <p>No models found</p>
-            {% endif %}
-          </div>
-        </div>
-      </div>
+            <button type="button" class="nav-item active" data-view="templates">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1" /><rect width="7" height="7" x="14" y="3" rx="1" /><rect width="7" height="7" x="14" y="14" rx="1" /><rect width="7" height="7" x="3" y="14" rx="1" /></svg>
+              <span>Workflow Templates</span>
+              <span class="nav-badge mono" id="nav-count-templates">--</span>
+            </button>
 
-      <div class="section">
-        <div class="section-title">Logs</div>
-        <div class="log-controls">
-          <div class="auto-scroll-toggle">
-            <span>Auto-scroll</span>
-            <label class="toggle-switch">
-              <input
-                type="checkbox"
-                id="auto-scroll-toggle"
-                checked
-                onchange="toggleAutoScroll()"
-              />
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-        </div>
-        <div id="log-box" class="log-box">{{ logs|safe }}</div>
-      </div>
+            <button type="button" class="nav-item" data-view="downloaders">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M4 19h16" /></svg>
+              <span>Model Downloaders</span>
+            </button>
 
-      <div class="section">
-        <div class="section-title">Model Downloaders</div>
-        <div class="downloaders">
-          <div class="tabs">
-            <div
-              id="civitai-tab"
-              class="tab active"
-              onclick="switchTab('civitai')"
-            >
-              Civitai
+            <button type="button" class="nav-item" data-view="queue">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18" /><path d="M3 6h18" /><path d="M3 18h12" /></svg>
+              <span>Download Queue</span>
+              <span class="nav-badge mono" id="nav-count-queue">0</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="library">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>
+              <span>Installed Library</span>
+              <span class="nav-badge mono" id="nav-count-models">0</span>
+            </button>
+
+            <button type="button" class="nav-item" data-view="logs">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" x2="20" y1="19" y2="19" /></svg>
+              <span>Realtime Logs</span>
+              <span class="live-dot" id="ws-live-dot" title="WebSocket status"></span>
+            </button>
+          </nav>
+
+          <!-- Compact live download widget in sidebar -->
+          <div class="rail-widget" id="rail-active-download" hidden>
+            <div class="rail-widget-head">
+              <span class="rail-widget-title">ACTIVE TRANSFER</span>
+              <span class="mono" id="rail-dl-pct">0%</span>
             </div>
-            <div
-              id="huggingface-tab"
-              class="tab"
-              onclick="switchTab('huggingface')"
-            >
-              Hugging Face
+            <div class="rail-dl-name mono" id="rail-dl-name">...</div>
+            <div class="progress-track sm">
+              <div class="progress-fill" id="rail-dl-bar" style="width: 0%"></div>
             </div>
-            <div
-              id="googledrive-tab"
-              class="tab"
-              onclick="switchTab('googledrive')"
-            >
-              Google Drive
-            </div>
+            <div class="rail-dl-meta mono" id="rail-dl-meta">--</div>
           </div>
 
-          <div id="civitai-downloader" class="downloader active">
-            <div class="downloader-child">
-              <div style="font-weight: 600; margin-bottom: 8px">
-                Civitai Downloader
+          <div class="rail-footer">
+            <div class="env-card">
+              <div class="env-row">
+                <span class="muted">Runtime</span>
+                <span class="mono">{{ "RunPod" if is_runpod else "Local" }}</span>
               </div>
-              <label for="modelUrl">Model URL</label>
-              <input
-                type="url"
-                id="modelUrl"
-                placeholder="https://civitai.com/api/download/models/1399707"
-                required
-              />
-              <label for="apiKey">API Key (Optional)</label>
-              <input
-                type="text"
-                id="apiKey"
-                placeholder="Your Civitai API key"
-                class="input-box"
-              />
-              <label for="modelType">Model Type</label>
-              <select id="modelType">
-                <option value="models/checkpoints">Checkpoints</option>
-                <option value="models/vae">VAE</option>
-                <option value="models/unet">UNet</option>
-                <option value="models/diffusion_models">
-                  Diffusion Models
-                </option>
-                <option value="models/text_encoders">Text Encoders</option>
-                <option value="models/loras">LORAs</option>
-                <option value="models/upscale_models">Upscale Models</option>
-                <option value="models/clip">CLIP</option>
-                <option value="models/controlnet">ControlNet</option>
-                <option value="models/clip_vision">CLIP Vision</option>
-                <option value="models/ipadapter">IPAdapter</option>
-              </select>
-              <button
-                onclick="downloadFromCivitai()"
-                class="button"
-                id="civitaibutton"
+              <div class="env-row">
+                <span class="muted">HF_TOKEN</span>
+                <span class="mono" id="env-hf-status">--</span>
+              </div>
+              <div class="env-row">
+                <span class="muted">CIVITAI_KEY</span>
+                <span class="mono" id="env-civitai-status">--</span>
+              </div>
+              <div class="env-row">
+                <span class="muted">HF Xet</span>
+                <span class="mono" id="env-xet-status">--</span>
+              </div>
+            </div>
+            <a
+              href="https://www.alchemistskill.com/courses/comfyui-for-ai-video"
+              target="_blank"
+              rel="noopener"
+              class="rail-course-link"
+            >
+              <span>ComfyUI for AI Video Course</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17 17 7" /><path d="M7 7h10v10" /></svg>
+            </a>
+          </div>
+        </aside>
+
+        <!-- MAIN CONTENT CANVAS -->
+        <main class="main-canvas">
+          <!-- ==================== VIEW 1: WORKFLOW TEMPLATES ==================== -->
+          <section class="view active" id="view-templates">
+            <!-- Slim, full-aspect dismissible course banner -->
+            <div class="promo-strip" id="promo-banner">
+              <a
+                href="https://www.alchemistskill.com/courses/comfyui-for-ai-video"
+                target="_blank"
+                rel="noopener"
+                class="promo-link"
+                aria-label="ComfyUI for AI Video Course by Prompt Alchemist"
               >
-                Download Model
+                <img src="/static/ads2.jpg" alt="ComfyUI for AI Video — สอนโดย Prompt Alchemist" />
+              </a>
+              <button type="button" class="promo-dismiss" id="btn-dismiss-promo" title="ซ่อนแบนเนอร์">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
               </button>
-              <div id="downloadStatus" class="status-message"></div>
             </div>
-          </div>
 
-          <div id="huggingface-downloader" class="downloader">
-            <div style="font-weight: 600; margin-bottom: 8px">
-              Hugging Face Downloader
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Official Workflow Templates</h1>
+                <p class="view-subtitle">
+                  เลือก Workflow ที่ต้องการใช้ (เลือกได้หลายรายการ) ระบบจะรวมไฟล์โมเดล ตัดไฟล์ซ้ำ และดาวน์โหลดเข้าโฟลเดอร์ ComfyUI ให้ครบอัตโนมัติ
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <button type="button" class="btn btn-surface" id="btn-refresh-templates">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" /><path d="M16 16h5v5" /></svg>
+                  <span>Sync Templates</span>
+                </button>
+              </div>
             </div>
-            <label for="hfUrl">Model URL</label>
-            <input
-              type="url"
-              id="hfUrl"
-              placeholder="https://huggingface.co/[user]/[repo]/resolve/main/model.safetensors"
-              required
-            />
-            <label for="hfToken">Access Token (Optional)</label>
-            <input
-              type="password"
-              id="hfToken"
-              placeholder="Leave empty to use the HF_TOKEN environment variable"
-              class="input-box"
-            />
-            <label for="hfModelType">Model Type</label>
-            <select id="hfModelType">
-              <option value="models/checkpoints">Checkpoints</option>
-              <option value="models/vae">VAE</option>
-              <option value="models/unet">UNet</option>
-              <option value="models/diffusion_models">Diffusion Models</option>
-              <option value="models/text_encoders">Text Encoders</option>
-              <option value="models/loras">LORAs</option>
-              <option value="models/upscale_models">Upscale Models</option>
-              <option value="models/clip">CLIP</option>
-              <option value="models/controlnet">ControlNet</option>
-              <option value="models/clip_vision">CLIP Vision</option>
-              <option value="models/ipadapter">IPAdapter</option>
-            </select>
-            <button
-              onclick="downloadFromHuggingFace()"
-              class="button"
-              id="huggingfacebutton"
-            >
-              Download Model
-            </button>
-            <div id="hfDownloadStatus" class="status-message"></div>
-          </div>
 
-          <div id="googledrive-downloader" class="downloader">
-            <div style="font-weight: 600; margin-bottom: 8px">
-              Google Drive Downloader
+            <div class="filter-toolbar">
+              <div class="search-field">
+                <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                <input
+                  type="search"
+                  id="template-search"
+                  placeholder="ค้นหา Workflow หรือโมเดล เช่น Flux, Wan, LTX, Qwen, Z-Image..."
+                  autocomplete="off"
+                />
+                <kbd class="kbd-hint mono">/</kbd>
+              </div>
+
+              <div class="toolbar-right">
+                <select id="template-sort" class="select-compact" aria-label="Sort templates">
+                  <option value="popular">ยอดนิยมสูงสุด</option>
+                  <option value="newest">ใหม่ล่าสุด</option>
+                  <option value="size_asc">ขนาดเล็ก → ใหญ่</option>
+                  <option value="size_desc">ขนาดใหญ่ → เล็ก</option>
+                  <option value="name">ชื่อ A → Z</option>
+                </select>
+                <span class="result-count mono" id="template-result-count"></span>
+              </div>
             </div>
-            <label for="gdUrl">Google Drive URL or ID</label>
-            <input
-              type="text"
-              id="gdUrl"
-              placeholder="https://drive.google.com/file/d/FILEID/view or just FILEID"
-              required
-            />
-            <label for="gdModelType">Model Type</label>
-            <select id="gdModelType">
-              <option value="models/checkpoints">Checkpoints</option>
-              <option value="models/vae">VAE</option>
-              <option value="models/unet">UNet</option>
-              <option value="models/diffusion_models">Diffusion Models</option>
-              <option value="models/text_encoders">Text Encoders</option>
-              <option value="models/loras">LORAs</option>
-              <option value="models/upscale_models">Upscale Models</option>
-              <option value="models/clip">CLIP</option>
-              <option value="models/controlnet">ControlNet</option>
-              <option value="models/clip_vision">CLIP Vision</option>
-              <option value="models/ipadapter">IPAdapter</option>
-            </select>
-            <label for="gdFilename">Filename (Optional)</label>
-            <input
-              type="text"
-              id="gdFilename"
-              placeholder="Leave empty to use original filename"
-            />
-            <button
-              onclick="downloadFromGoogleDrive()"
-              class="button"
-              id="gdrivebutton"
-            >
-              Download Model
-            </button>
-            <div id="gdDownloadStatus" class="status-message"></div>
+
+            <div class="category-pills" id="template-categories"></div>
+
+            <div class="template-grid" id="template-grid">
+              <!-- Cards rendered by JS -->
+            </div>
+
+            <div class="load-more-wrap" id="template-load-more-wrap" hidden>
+              <button type="button" class="btn btn-surface" id="btn-load-more-templates">
+                แสดงเพิ่มเติม
+              </button>
+            </div>
+          </section>
+
+          <!-- ==================== VIEW 2: MODEL DOWNLOADERS ==================== -->
+          <section class="view" id="view-downloaders">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Model Downloaders</h1>
+                <p class="view-subtitle">
+                  วางลิงก์หน้าโมเดลจาก Civitai หรือ Hugging Face (รองรับทั้งลิงก์ไฟล์และชื่อ Repo) ระบบจะตรวจไฟล์และแนะนำโฟลเดอร์ปลายทางให้ทันที
+                </p>
+              </div>
+            </div>
+
+            <div class="segmented-tabs" role="tablist">
+              <button type="button" class="seg-tab active" data-dl-tab="civitai" role="tab">
+                <span>Civitai</span>
+                <span class="seg-hint">Model URL · Auto-folder</span>
+              </button>
+              <button type="button" class="seg-tab" data-dl-tab="huggingface" role="tab">
+                <span>Hugging Face</span>
+                <span class="seg-hint">File URL · Repo Browser · Xet</span>
+              </button>
+            </div>
+
+            <!-- CIVITAI PANEL -->
+            <div class="downloader-panel active" id="panel-civitai">
+              <div class="surface-card">
+                <form id="civitai-inspect-form" class="inspect-bar">
+                  <div class="field-group grow">
+                    <label for="civitai-input">Civitai Model URL / Download Link / ID</label>
+                    <input
+                      type="text"
+                      id="civitai-input"
+                      placeholder="https://civitai.com/models/133005 หรือ https://civitai.com/api/download/models/456194"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="field-group key-field">
+                    <label for="civitai-key">
+                      API Key
+                      <span class="label-note" id="civitai-key-note">(บันทึกในเบราว์เซอร์)</span>
+                    </label>
+                    <div class="input-with-btn">
+                      <input type="password" id="civitai-key" placeholder="ไม่บังคับ (หรือใช้ CIVITAI_API_KEY)" autocomplete="off" />
+                      <button type="button" class="input-eye" data-toggle-pw="civitai-key" title="แสดง/ซ่อน">👁</button>
+                    </div>
+                  </div>
+                  <div class="field-group action-field">
+                    <label>&nbsp;</label>
+                    <button type="submit" class="btn btn-primary" id="btn-civitai-inspect">
+                      Inspect Model
+                    </button>
+                  </div>
+                </form>
+
+                <div class="inline-feedback" id="civitai-feedback" hidden></div>
+
+                <!-- Civitai Inspected Preview -->
+                <div class="inspect-result" id="civitai-result" hidden>
+                  <div class="civitai-preview-grid">
+                    <div class="civitai-thumb-wrap">
+                      <img id="civitai-thumb" alt="Model preview" />
+                    </div>
+                    <div class="civitai-meta">
+                      <div class="civitai-badges">
+                        <span class="tag-pill accent" id="civitai-type-badge">LORA</span>
+                        <span class="tag-pill mono" id="civitai-base-badge"></span>
+                      </div>
+                      <h2 class="preview-title" id="civitai-title"></h2>
+                      <div class="preview-sub" id="civitai-creator"></div>
+
+                      <div class="preview-controls">
+                        <div class="field-group">
+                          <label for="civitai-version-select">Version</label>
+                          <select id="civitai-version-select"></select>
+                        </div>
+                        <div class="field-group">
+                          <label for="civitai-folder-select">Destination Folder (Auto-detected)</label>
+                          <select id="civitai-folder-select"></select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="file-table-wrap">
+                    <div class="file-table-header">
+                      <span>FILES IN SELECTED VERSION</span>
+                    </div>
+                    <div class="file-rows" id="civitai-files-list"></div>
+                  </div>
+                </div>
+
+                <!-- Quick Direct Download fallback -->
+                <details class="advanced-fold">
+                  <summary>หรือดาวน์โหลดตรงจาก Civitai API URL โดยไม่ผ่าน Inspect</summary>
+                  <div class="direct-row">
+                    <div class="field-group">
+                      <label for="civitai-direct-folder">Destination Folder</label>
+                      <select id="civitai-direct-folder"></select>
+                    </div>
+                    <div class="field-group">
+                      <label for="civitai-direct-filename">Filename (Optional)</label>
+                      <input type="text" id="civitai-direct-filename" placeholder="เช่น my_lora.safetensors" />
+                    </div>
+                    <div class="field-group action-field">
+                      <label>&nbsp;</label>
+                      <button type="button" class="btn btn-surface" id="btn-civitai-direct">Direct Queue</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <!-- HUGGING FACE PANEL -->
+            <div class="downloader-panel" id="panel-huggingface">
+              <div class="surface-card">
+                <form id="hf-inspect-form" class="inspect-bar">
+                  <div class="field-group grow">
+                    <label for="hf-input">Hugging Face File URL (blob/resolve), Repo URL, หรือ owner/repo</label>
+                    <input
+                      type="text"
+                      id="hf-input"
+                      placeholder="เช่น Comfy-Org/z_image_turbo หรือ https://huggingface.co/.../blob/main/model.safetensors"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="field-group key-field">
+                    <label for="hf-token">
+                      Access Token
+                      <span class="label-note" id="hf-token-note">(สำหรับ gated repo)</span>
+                    </label>
+                    <div class="input-with-btn">
+                      <input type="password" id="hf-token" placeholder="ไม่บังคับ (หรือใช้ HF_TOKEN)" autocomplete="off" />
+                      <button type="button" class="input-eye" data-toggle-pw="hf-token" title="แสดง/ซ่อน">👁</button>
+                    </div>
+                  </div>
+                  <div class="field-group action-field">
+                    <label>&nbsp;</label>
+                    <button type="submit" class="btn btn-primary" id="btn-hf-inspect">
+                      Inspect / Browse
+                    </button>
+                  </div>
+                </form>
+
+                <div class="inline-feedback" id="hf-feedback" hidden></div>
+
+                <!-- Hugging Face Repo / File Result -->
+                <div class="inspect-result" id="hf-result" hidden>
+                  <div class="hf-result-bar">
+                    <div>
+                      <div class="hf-repo-heading">
+                        <span class="tag-pill accent mono" id="hf-mode-badge">REPO</span>
+                        <span class="preview-title mono" id="hf-repo-id"></span>
+                        <span class="muted mono" id="hf-file-count"></span>
+                      </div>
+                    </div>
+                    <div class="hf-result-actions">
+                      <input type="search" id="hf-file-filter" class="input-compact" placeholder="กรองชื่อไฟล์ เช่น fp8, gguf, vae..." />
+                      <button type="button" class="btn btn-primary" id="btn-hf-download-selected" disabled>
+                        Download Selected (0)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="file-table-wrap">
+                    <div class="file-rows" id="hf-files-list"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== VIEW 3: DOWNLOAD QUEUE ==================== -->
+          <section class="view" id="view-queue">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Download Queue</h1>
+                <p class="view-subtitle">
+                  ติดตามความคืบหน้า ความเร็ว และสถานะการดาวน์โหลดโมเดลแบบเรียลไทม์ (รองรับ HF Xet Dedup และ aria2c)
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <button type="button" class="btn btn-surface" id="btn-clear-finished">
+                  Clear Finished
+                </button>
+              </div>
+            </div>
+
+            <div class="stat-strip" id="queue-stats">
+              <div class="stat-box">
+                <span class="stat-label">DOWNLOADING</span>
+                <span class="stat-value mono accent" id="qstat-active">0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">QUEUED</span>
+                <span class="stat-value mono" id="qstat-queued">0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">COMPLETED</span>
+                <span class="stat-value mono success" id="qstat-done">0</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">FAILED</span>
+                <span class="stat-value mono danger" id="qstat-failed">0</span>
+              </div>
+            </div>
+
+            <div class="queue-list" id="queue-list"></div>
+          </section>
+
+          <!-- ==================== VIEW 4: INSTALLED LIBRARY ==================== -->
+          <section class="view" id="view-library">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Installed Library</h1>
+                <p class="view-subtitle">
+                  ตรวจสอบไฟล์โมเดลที่มีอยู่ในดิสก์จริง (ลบเพื่อคืนพื้นที่ได้ทันที) และรายชื่อ Custom Nodes ที่ติดตั้งไว้
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <button type="button" class="btn btn-surface" id="btn-refresh-library">
+                  Refresh Disk
+                </button>
+              </div>
+            </div>
+
+            <div class="segmented-tabs">
+              <button type="button" class="seg-tab active" data-lib-tab="models">
+                <span>Models on Disk</span>
+                <span class="seg-hint mono" id="lib-models-summary">0 files · 0 B</span>
+              </button>
+              <button type="button" class="seg-tab" data-lib-tab="nodes">
+                <span>Custom Nodes</span>
+                <span class="seg-hint mono" id="lib-nodes-summary">0 nodes</span>
+              </button>
+            </div>
+
+            <div class="library-panel active" id="panel-lib-models">
+              <div class="filter-toolbar compact">
+                <div class="search-field">
+                  <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                  <input type="search" id="library-search" placeholder="ค้นหาชื่อไฟล์โมเดลหรือโฟลเดอร์..." />
+                </div>
+              </div>
+              <div id="library-models-list" class="library-groups"></div>
+            </div>
+
+            <div class="library-panel" id="panel-lib-nodes">
+              <div id="library-nodes-list" class="nodes-grid"></div>
+            </div>
+          </section>
+
+          <!-- ==================== VIEW 5: REALTIME LOGS ==================== -->
+          <section class="view view-logs" id="view-logs">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Realtime Console Logs</h1>
+                <p class="view-subtitle">
+                  สตรีม Log ของการติดตั้ง ComfyUI, การรันเวิร์กโฟลว์ และการดาวน์โหลดแบบสดผ่าน WebSocket
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <label class="inline-check">
+                  <input type="checkbox" id="log-autoscroll" checked />
+                  <span>Auto-scroll</span>
+                </label>
+                <button type="button" class="btn btn-surface" id="btn-copy-logs">Copy</button>
+                <button type="button" class="btn btn-surface" id="btn-clear-logs">Clear View</button>
+              </div>
+            </div>
+
+            <div class="log-toolbar">
+              <div class="log-level-pills" id="log-level-filters">
+                <button type="button" class="pill-btn active" data-level="all">All</button>
+                <button type="button" class="pill-btn" data-level="error">Errors</button>
+                <button type="button" class="pill-btn" data-level="warning">Warnings</button>
+                <button type="button" class="pill-btn" data-level="download">Downloads</button>
+              </div>
+              <input type="search" id="log-search" class="input-compact" placeholder="กรองข้อความใน Log..." />
+            </div>
+
+            <div class="terminal-box mono" id="log-terminal" role="log" aria-live="polite"></div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- ==================== MULTI-SELECT WORKFLOW DOCK ==================== -->
+    <div class="selection-dock" id="selection-dock" hidden>
+      <!-- Expandable file inspection drawer -->
+      <div class="dock-drawer" id="dock-drawer" hidden>
+        <div class="dock-drawer-head">
+          <div>
+            <strong>Model Files Required</strong>
+            <span class="muted" id="dock-drawer-sub"></span>
+          </div>
+          <div class="dock-drawer-actions">
+            <button type="button" class="btn btn-ghost sm" id="btn-dock-select-missing">เลือกเฉพาะที่ยังไม่มี</button>
+            <button type="button" class="btn btn-ghost sm" id="btn-dock-close-drawer">ซ่อนรายการ</button>
+          </div>
+        </div>
+        <div class="dock-files-list" id="dock-files-list"></div>
+      </div>
+
+      <div class="dock-bar">
+        <div class="dock-info">
+          <div class="dock-chips" id="dock-workflow-chips"></div>
+          <div class="dock-summary mono" id="dock-summary">กำลังตรวจสอบรายการโมเดล...</div>
+        </div>
+        <div class="dock-actions">
+          <button type="button" class="btn btn-surface" id="btn-dock-review">
+            Review Files
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-dock-clear">
+            Clear
+          </button>
+          <button type="button" class="btn btn-primary" id="btn-dock-download" disabled>
+            Download Models
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SINGLE TEMPLATE INSPECT MODAL ==================== -->
+    <div class="modal-backdrop" id="template-modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-tpl-title">
+        <div class="modal-head">
+          <div>
+            <div class="modal-eyebrow mono" id="modal-tpl-cat"></div>
+            <h2 class="modal-title" id="modal-tpl-title"></h2>
+          </div>
+          <button type="button" class="btn btn-ghost icon-only" id="btn-close-modal" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-desc" id="modal-tpl-desc"></p>
+          <div class="modal-meta-row" id="modal-tpl-tags"></div>
+          <div class="modal-files-heading">
+            <span>REQUIRED MODEL FILES</span>
+            <span class="mono muted" id="modal-tpl-size"></span>
+          </div>
+          <div class="file-rows" id="modal-tpl-files"></div>
+        </div>
+        <div class="modal-foot">
+          <a href="#" target="_blank" rel="noopener" class="btn btn-ghost" id="modal-tpl-tutorial" hidden>Official Docs ↗</a>
+          <div class="modal-foot-right">
+            <button type="button" class="btn btn-surface" id="btn-modal-toggle-select">Select Workflow</button>
+            <button type="button" class="btn btn-primary" id="btn-modal-download-now">Download Missing Models</button>
           </div>
         </div>
       </div>
     </div>
-    <script src="/static/script.js"></script>
+
+    <!-- ==================== TOAST STACK ==================== -->
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+    <script>
+      window.__APP_BOOT__ = {
+        proxyUrl: {{ proxy_url | tojson }},
+        jupyterUrl: {{ jupyter_url | tojson }},
+        isRunpod: {{ is_runpod | tojson }},
+        modelDirectories: {{ model_directories_json | safe }},
+        envStatus: {{ env_status_json | safe }}
+      };
+    </script>
+    <script type="module" src="/static/script.js"></script>
   </body>
 </html>

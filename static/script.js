@@ -1,435 +1,1619 @@
-let socket;
-let lastLogHash = "";
-let logUpdateCounter = 0;
-let isUpdating = false;
-let autoScroll = true;
-let userScrolled = false;
-let reconnectAttempts = 0;
-
-const maxReconnectAttempts = 5;
-
-const sourceMapping = {
-  civitai: "civitaibutton",
-  huggingface: "huggingfacebutton",
-  gdrive: "gdrivebutton",
-};
-const statusMapping = {
-  civitai: "downloadStatus",
-  huggingface: "hfDownloadStatus",
-  gdrive: "gdDownloadStatus",
+const BOOT = window.__APP_BOOT__ || {
+  proxyUrl: "http://localhost:8188",
+  jupyterUrl: "http://localhost:8888",
+  isRunpod: false,
+  modelDirectories: [],
+  envStatus: {},
 };
 
-function generateRandomString(length) {
-  const characters =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  let result = "";
-  for (let i = 0; i < length; i++) {
-    result += characters.charAt(Math.floor(Math.random() * characters.length));
+const state = {
+  view: "templates",
+  // Templates
+  templates: [],
+  categories: [],
+  activeCategory: "all",
+  searchQuery: "",
+  sortBy: "popular",
+  visibleLimit: 48,
+  selectedTemplates: new Set(),
+  resolvedPlan: null,
+  selectedFileIds: new Set(),
+  dockDrawerOpen: false,
+  modalTemplate: null,
+  modalResolved: null,
+  // Downloaders
+  civitaiData: null,
+  hfData: null,
+  hfSelectedPaths: new Set(),
+  hfFolderOverrides: {},
+  // Queue
+  jobs: [],
+  // Library
+  libraryModels: null,
+  libraryNodes: [],
+  librarySearch: "",
+  // Logs
+  logs: [],
+  logLevel: "all",
+  logSearch: "",
+  autoScroll: true,
+  // System
+  comfyStatus: null,
+  ws: null,
+  wsReconnectAttempt: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+
+/* ==================== FORMATTERS & HELPERS ==================== */
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let val = bytes;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
   }
-
-  return result;
+  return `${val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(val >= 10 ? 1 : 2)} ${units[i]}`;
 }
 
-var support = (function () {
-  if (!window.DOMParser) return false;
-  var parser = new DOMParser();
+function formatSpeed(bps) {
+  if (!bps || bps <= 0) return "";
+  return `${formatBytes(bps)}/s`;
+}
+
+function formatEta(seconds) {
+  if (seconds === null || seconds === undefined || seconds < 0) return "";
+  if (seconds < 60) return `${seconds}s`;
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  if (m < 60) return `${m}m ${String(s).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function populateDirectorySelect(selectEl, selectedValue = "loras") {
+  const dirs = BOOT.modelDirectories || [];
+  selectEl.innerHTML = dirs
+    .map(
+      (d) =>
+        `<option value="${escapeHtml(d.id)}" ${d.id === selectedValue ? "selected" : ""}>models/${escapeHtml(d.id)} (${escapeHtml(d.label)})</option>`
+    )
+    .join("");
+  if (selectedValue && !dirs.some((d) => d.id === selectedValue)) {
+    const opt = document.createElement("option");
+    opt.value = selectedValue;
+    opt.textContent = `models/${selectedValue}`;
+    opt.selected = true;
+    selectEl.prepend(opt);
+  }
+}
+
+function toast(message, variant = "default") {
+  const stack = $("toast-stack");
+  const el = document.createElement("div");
+  el.className = `toast ${variant}`;
+  el.textContent = message;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity 0.2s ease";
+    setTimeout(() => el.remove(), 220);
+  }, 3800);
+}
+
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const text = await resp.text();
+  let data = null;
   try {
-    parser.parseFromString("x", "text/html");
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+  if (!resp.ok) {
+    throw new Error(data?.detail || `Request failed (${resp.status})`);
+  }
+  return data;
+}
+
+/* ==================== NAVIGATION ==================== */
+function switchView(viewName) {
+  state.view = viewName;
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === viewName);
+  });
+  document.querySelectorAll(".view").forEach((sec) => {
+    sec.classList.toggle("active", sec.id === `view-${viewName}`);
+  });
+
+  // Only show the template multi-select dock on the Templates view
+  const dock = $("selection-dock");
+  if (dock) {
+    dock.hidden = viewName !== "templates" || state.selectedTemplates.size === 0;
+  }
+
+  if (viewName === "library") {
+    loadLibrary();
+  } else if (viewName === "logs" && state.autoScroll) {
+    scrollTerminalToBottom();
+  }
+}
+
+/* ==================== SYSTEM TELEMETRY & COMFYUI CONTROL ==================== */
+function renderComfyStatus(status) {
+  if (!status) return;
+  state.comfyStatus = status;
+
+  const pill = $("comfy-status-pill");
+  const text = $("comfy-status-text");
+  const sageToggle = $("toggle-sage-attention");
+
+  pill.className = "status-pill";
+  let label = "ComfyUI Stopped";
+
+  switch (status.state) {
+    case "running":
+      pill.classList.add("is-running");
+      label = `ComfyUI Running · :${status.port || 8188}`;
+      break;
+    case "starting":
+      pill.classList.add("is-starting");
+      label = "ComfyUI Starting...";
+      break;
+    case "restarting":
+      pill.classList.add("is-restarting");
+      label = "Restarting ComfyUI...";
+      break;
+    case "installing":
+      pill.classList.add("is-installing");
+      label = "Installing Environment...";
+      break;
+    case "error":
+      pill.classList.add("is-error");
+      label = "ComfyUI Error";
+      break;
+    default:
+      label = "ComfyUI Stopped";
+  }
+
+  text.textContent = label;
+  pill.title = status.lastError || label;
+  if (sageToggle) {
+    sageToggle.checked = Boolean(status.useSageAttention);
+  }
+}
+
+function renderEnvStatus(env) {
+  if (!env) return;
+  const hfEl = $("env-hf-status");
+  const civEl = $("env-civitai-status");
+  const xetEl = $("env-xet-status");
+
+  if (hfEl) {
+    hfEl.textContent = env.hasHfToken ? "ENV SET" : "NONE";
+    hfEl.className = `mono ${env.hasHfToken ? "success" : "muted"}`;
+  }
+  if (civEl) {
+    civEl.textContent = env.hasCivitaiKey ? "ENV SET" : "NONE";
+    civEl.className = `mono ${env.hasCivitaiKey ? "success" : "muted"}`;
+  }
+  if (xetEl) {
+    xetEl.textContent = env.useHfXet ? "ON" : "OFF";
+    xetEl.className = `mono ${env.useHfXet ? "accent" : "muted"}`;
+  }
+}
+
+async function pollSystem() {
+  try {
+    const data = await apiFetch("/api/system");
+    renderComfyStatus(data.comfyui);
+    renderEnvStatus(data.env);
+
+    const gpuText = $("gpu-text");
+    const gpuBar = $("gpu-bar");
+    if (data.gpu) {
+      const usedGb = (data.gpu.memoryUsedMb / 1024).toFixed(1);
+      const totalGb = (data.gpu.memoryTotalMb / 1024).toFixed(0);
+      const shortName = data.gpu.name.replace(/^NVIDIA\s+(GeForce\s+)?/i, "");
+      gpuText.textContent = `${shortName} · ${usedGb}/${totalGb}G`;
+      gpuBar.style.width = `${Math.min(100, data.gpu.memoryPercent)}%`;
+      gpuBar.className = `micro-bar-fill ${
+        data.gpu.memoryPercent > 90 ? "crit" : data.gpu.memoryPercent > 75 ? "warn" : ""
+      }`;
+    } else {
+      gpuText.textContent = "No NVIDIA GPU";
+      gpuBar.style.width = "0%";
+    }
+
+    const diskText = $("disk-text");
+    const diskBar = $("disk-bar");
+    if (data.disk && data.disk.totalBytes > 0) {
+      const freeGb = data.disk.freeBytes / 1024 ** 3;
+      diskText.textContent = `${formatBytes(data.disk.freeBytes)} free`;
+      diskBar.style.width = `${Math.min(100, data.disk.percent)}%`;
+      diskBar.className = `micro-bar-fill ${freeGb < 10 ? "crit" : freeGb < 30 ? "warn" : ""}`;
+    }
   } catch (err) {
-    return false;
+    console.warn("Telemetry poll failed:", err);
+  }
+}
+
+async function runComfyAction(action) {
+  const useSage = $("toggle-sage-attention")?.checked;
+  const restartBtn = $("btn-restart-comfyui");
+  restartBtn.disabled = true;
+  $("comfy-popover").hidden = true;
+  try {
+    const body = action === "stop" ? undefined : JSON.stringify({ use_sage_attention: useSage });
+    const status = await apiFetch(`/api/comfyui/${action}`, { method: "POST", body });
+    renderComfyStatus(status);
+    const msgs = {
+      restart: "กำลัง Restart ComfyUI...",
+      start: "กำลัง Start ComfyUI...",
+      stop: "หยุด ComfyUI เรียบร้อยแล้ว",
+    };
+    toast(msgs[action] || "อัปเดตสถานะ ComfyUI แล้ว", "accent");
+  } catch (err) {
+    toast(`ComfyUI ${action} ล้มเหลว: ${err.message}`, "error");
+  } finally {
+    restartBtn.disabled = false;
+  }
+}
+
+/* ==================== WORKFLOW TEMPLATES ==================== */
+async function loadTemplates(forceRefresh = false) {
+  const grid = $("template-grid");
+  grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton-card"></div>`).join("");
+
+  try {
+    const data = await apiFetch(`/api/templates${forceRefresh ? "?refresh=true" : ""}`);
+    state.templates = data.templates || [];
+    state.categories = data.categories || [];
+    $("nav-count-templates").textContent = String(state.templates.length);
+    renderCategories();
+    renderTemplateGrid();
+    if (forceRefresh) {
+      toast(`ซิงก์ Official Templates สำเร็จ (${state.templates.length} รายการ)`, "success");
+    }
+  } catch (err) {
+    grid.innerHTML = `<div class="empty-state"><strong>โหลดรายการ Official Templates ไม่สำเร็จ</strong><span>${escapeHtml(err.message)}</span></div>`;
+  }
+}
+
+function renderCategories() {
+  const wrap = $("template-categories");
+  const allBtn = `<button type="button" class="cat-pill ${state.activeCategory === "all" ? "active" : ""}" data-cat="all">All <span class="count mono">${state.templates.length}</span></button>`;
+  const catBtns = state.categories
+    .map(
+      (c) =>
+        `<button type="button" class="cat-pill ${state.activeCategory === c.id ? "active" : ""}" data-cat="${escapeHtml(c.id)}">${escapeHtml(c.title)} <span class="count mono">${c.count}</span></button>`
+    )
+    .join("");
+  wrap.innerHTML = allBtn + catBtns;
+}
+
+function getFilteredTemplates() {
+  const q = state.searchQuery.trim().toLowerCase();
+  let list = state.templates.filter((t) => {
+    if (state.activeCategory !== "all" && t.categoryId !== state.activeCategory) {
+      return false;
+    }
+    if (!q) return true;
+    const hay = `${t.title} ${t.name} ${t.description} ${(t.tags || []).join(" ")} ${(t.models || []).join(" ")}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  switch (state.sortBy) {
+    case "newest":
+      list.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      break;
+    case "size_asc":
+      list.sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
+      break;
+    case "size_desc":
+      list.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+      break;
+    case "name":
+      list.sort((a, b) => a.title.localeCompare(b.title));
+      break;
+    default:
+      list.sort((a, b) => (b.usage || 0) - (a.usage || 0));
+  }
+  return list;
+}
+
+function renderTemplateGrid() {
+  const grid = $("template-grid");
+  const filtered = getFilteredTemplates();
+  $("template-result-count").textContent = `${filtered.length} workflows`;
+
+  if (!filtered.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column: 1/-1;"><strong>ไม่พบ Workflow ที่ตรงกับคำค้นหา</strong><span>ลองค้นหาด้วยชื่อโมเดล เช่น Flux, Wan, LTX, Qwen, Z-Image หรือรีเซ็ตหมวดหมู่</span></div>`;
+    $("template-load-more-wrap").hidden = true;
+    return;
+  }
+
+  const slice = filtered.slice(0, state.visibleLimit);
+  grid.innerHTML = slice
+    .map((tpl) => {
+      const isSelected = state.selectedTemplates.has(tpl.name);
+      const modelChips = (tpl.models?.length ? tpl.models : tpl.tags || [])
+        .slice(0, 2)
+        .map((m) => `<span class="tag-pill">${escapeHtml(m)}</span>`)
+        .join("");
+
+      const sizeText = tpl.sizeBytes > 0 ? formatBytes(tpl.sizeBytes) : "Auto";
+      const thumbHtml = tpl.thumbnailUrl
+        ? `<img src="${escapeHtml(tpl.thumbnailUrl)}" alt="${escapeHtml(tpl.title)}" loading="lazy" data-fallback-cat="${escapeHtml(tpl.categoryTitle)}" data-fallback-model="${escapeHtml((tpl.models || [])[0] || tpl.title)}" />`
+        : `<div class="tpl-thumb-fallback"><span class="fallback-type mono">${escapeHtml(tpl.categoryTitle)}</span><span class="fallback-model">${escapeHtml((tpl.models || [])[0] || tpl.title)}</span></div>`;
+
+      return `
+        <article class="tpl-card ${isSelected ? "selected" : ""}" data-tpl="${escapeHtml(tpl.name)}">
+          <div class="tpl-thumb">
+            ${thumbHtml}
+            <span class="tpl-cat-badge">${escapeHtml(tpl.categoryTitle)}</span>
+            <span class="tpl-check" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            </span>
+            <span class="tpl-size-badge mono">~${escapeHtml(sizeText)}</span>
+          </div>
+          <div class="tpl-body">
+            <h3 class="tpl-title" title="${escapeHtml(tpl.title)}">${escapeHtml(tpl.title)}</h3>
+            <p class="tpl-desc">${escapeHtml(tpl.description || "Official ComfyUI workflow template")}</p>
+            <div class="tpl-foot">
+              <div class="tpl-tags">${modelChips}</div>
+              <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}">Files</button>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  // Attach graceful image error fallback
+  grid.querySelectorAll(".tpl-thumb img").forEach((img) => {
+    img.addEventListener("error", () => {
+      const cat = img.dataset.fallbackCat || "Template";
+      const model = img.dataset.fallbackModel || "";
+      const fallback = document.createElement("div");
+      fallback.className = "tpl-thumb-fallback";
+      fallback.innerHTML = `<span class="fallback-type mono">${escapeHtml(cat)}</span><span class="fallback-model">${escapeHtml(model)}</span>`;
+      img.replaceWith(fallback);
+    });
+  });
+
+  const moreWrap = $("template-load-more-wrap");
+  if (filtered.length > state.visibleLimit) {
+    moreWrap.hidden = false;
+    $("btn-load-more-templates").textContent = `แสดงเพิ่มอีก (${slice.length} / ${filtered.length})`;
+  } else {
+    moreWrap.hidden = true;
+  }
+}
+
+let resolveTimer = null;
+function toggleTemplateSelection(name) {
+  if (state.selectedTemplates.has(name)) {
+    state.selectedTemplates.delete(name);
+  } else {
+    state.selectedTemplates.add(name);
+  }
+
+  // Update card highlight immediately without full re-render
+  const card = document.querySelector(`.tpl-card[data-tpl="${CSS.escape(name)}"]`);
+  if (card) {
+    card.classList.toggle("selected", state.selectedTemplates.has(name));
+  }
+
+  updateSelectionDock();
+}
+
+function updateSelectionDock() {
+  const dock = $("selection-dock");
+  const names = Array.from(state.selectedTemplates);
+  if (!names.length) {
+    dock.hidden = true;
+    state.resolvedPlan = null;
+    state.selectedFileIds.clear();
+    state.dockDrawerOpen = false;
+    $("dock-drawer").hidden = true;
+    return;
+  }
+
+  dock.hidden = state.view !== "templates";
+  const chipsWrap = $("dock-workflow-chips");
+  const tplMap = new Map(state.templates.map((t) => [t.name, t]));
+  chipsWrap.innerHTML = names
+    .map((n) => {
+      const title = tplMap.get(n)?.title || n;
+      return `<span class="dock-chip"><span>${escapeHtml(title)}</span><button type="button" data-remove-tpl="${escapeHtml(n)}" aria-label="Remove">×</button></span>`;
+    })
+    .join("");
+
+  $("dock-summary").textContent = "กำลังวิเคราะห์ไฟล์โมเดลและตัดไฟล์ซ้ำ...";
+  $("btn-dock-download").disabled = true;
+
+  clearTimeout(resolveTimer);
+  resolveTimer = setTimeout(() => resolveSelectedTemplates(names), 160);
+}
+
+async function resolveSelectedTemplates(names) {
+  try {
+    const plan = await apiFetch("/api/templates/resolve", {
+      method: "POST",
+      body: JSON.stringify({ names }),
+    });
+
+    // Guard against stale response if user cleared selection mid-flight
+    if (state.selectedTemplates.size === 0) return;
+
+    state.resolvedPlan = plan;
+    state.selectedFileIds = new Set(
+      (plan.files || []).filter((f) => !f.installed).map((f) => f.id)
+    );
+    renderDockPlan();
+  } catch (err) {
+    $("dock-summary").textContent = `วิเคราะห์โมเดลไม่สำเร็จ: ${err.message}`;
+  }
+}
+
+function renderDockPlan() {
+  const plan = state.resolvedPlan;
+  if (!plan) return;
+  const files = plan.files || [];
+  const installedCount = files.filter((f) => f.installed).length;
+  const checkedCount = state.selectedFileIds.size;
+  const sharedCount = files.filter((f) => (f.usedBy || []).length > 1).length;
+
+  let summary = `${plan.summary.workflowCount} workflows · ${files.length} unique models (${installedCount} มีแล้ว)`;
+  if (sharedCount > 0) {
+    summary += ` · ประหยัดไฟล์ซ้ำ ${sharedCount} ไฟล์`;
+  }
+  $("dock-summary").textContent = summary;
+
+  const dlBtn = $("btn-dock-download");
+  if (checkedCount > 0) {
+    dlBtn.disabled = false;
+    dlBtn.textContent = `Download ${checkedCount} Model${checkedCount > 1 ? "s" : ""}`;
+  } else if (files.length > 0 && installedCount === files.length) {
+    dlBtn.disabled = true;
+    dlBtn.textContent = "ติดตั้งครบทุกไฟล์แล้ว ✓";
+  } else {
+    dlBtn.disabled = true;
+    dlBtn.textContent = "เลือกไฟล์อย่างน้อย 1 ไฟล์";
+  }
+
+  $("dock-drawer-sub").textContent = ` · เลือกไว้ ${checkedCount} / ${files.length} ไฟล์`;
+  const listEl = $("dock-files-list");
+  if (!files.length) {
+    listEl.innerHTML = `<div class="muted" style="padding:10px 0;">Workflow ที่เลือกไม่มีลิงก์ดาวน์โหลดโมเดลใน metadata</div>`;
+    return;
+  }
+
+  listEl.innerHTML = files
+    .map((f) => {
+      const checked = state.selectedFileIds.has(f.id);
+      const usedText = (f.usedBy || []).join(", ");
+      return `
+        <label class="dock-file-row">
+          <input type="checkbox" data-dock-file="${escapeHtml(f.id)}" ${checked ? "checked" : ""} />
+          <div class="dock-file-main">
+            <div class="dock-file-name mono">${escapeHtml(f.name)}</div>
+            <div class="dock-file-meta">
+              <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
+              ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : `<span class="tag-pill accent">Missing</span>`}
+              <span title="${escapeHtml(usedText)}">ใช้โดย: ${escapeHtml(usedText)}</span>
+            </div>
+          </div>
+        </label>
+      `;
+    })
+    .join("");
+}
+
+async function enqueueDockFiles() {
+  const plan = state.resolvedPlan;
+  if (!plan) return;
+  const chosen = (plan.files || []).filter((f) => state.selectedFileIds.has(f.id));
+  if (!chosen.length) return;
+
+  const btn = $("btn-dock-download");
+  btn.disabled = true;
+  try {
+    const items = chosen.map((f) => ({
+      url: f.url,
+      filename: f.name,
+      directory: f.directory,
+      source: "template",
+      workflow_name: (f.usedBy || [])[0] || "Template",
+      force: Boolean(f.installed),
+    }));
+    const res = await apiFetch("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    });
+    mergeJobs(res.jobs || []);
+    toast(`เพิ่ม ${items.length} ไฟล์เข้าคิวดาวน์โหลดแล้ว`, "success");
+    state.selectedTemplates.clear();
+    renderTemplateGrid();
+    updateSelectionDock();
+    switchView("queue");
+  } catch (err) {
+    toast(`ส่งเข้าคิวไม่สำเร็จ: ${err.message}`, "error");
+    btn.disabled = false;
+  }
+}
+
+/* Single Template Inspect Modal */
+async function openTemplateModal(name) {
+  const tpl = state.templates.find((t) => t.name === name);
+  if (!tpl) return;
+  state.modalTemplate = tpl;
+  state.modalResolved = null;
+
+  $("modal-tpl-cat").textContent = `${tpl.categoryGroup} · ${tpl.categoryTitle}`;
+  $("modal-tpl-title").textContent = tpl.title;
+  $("modal-tpl-desc").textContent = tpl.description || "Official ComfyUI workflow template";
+  $("modal-tpl-size").textContent = tpl.sizeBytes ? `Est. ${formatBytes(tpl.sizeBytes)}` : "";
+  $("modal-tpl-tags").innerHTML = [...(tpl.models || []), ...(tpl.tags || [])]
+    .slice(0, 8)
+    .map((tag) => `<span class="tag-pill">${escapeHtml(tag)}</span>`)
+    .join("");
+
+  const tutBtn = $("modal-tpl-tutorial");
+  if (tpl.tutorialUrl) {
+    tutBtn.href = tpl.tutorialUrl;
+    tutBtn.hidden = false;
+  } else {
+    tutBtn.hidden = true;
+  }
+
+  $("btn-modal-toggle-select").textContent = state.selectedTemplates.has(name)
+    ? "Remove from Selection"
+    : "Add to Selection";
+  $("btn-modal-download-now").disabled = true;
+  $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">กำลังดึงรายชื่อโมเดลจาก Official Template...</span></div>`;
+  $("template-modal").hidden = false;
+
+  try {
+    const res = await apiFetch("/api/templates/resolve", {
+      method: "POST",
+      body: JSON.stringify({ names: [name] }),
+    });
+    state.modalResolved = res;
+    const files = res.files || [];
+    if (!files.length) {
+      $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="muted">ไม่พบลิงก์โมเดลในไฟล์ Template นี้</span></div>`;
+      return;
+    }
+
+    const missing = files.filter((f) => !f.installed);
+    $("btn-modal-download-now").disabled = missing.length === 0;
+    $("btn-modal-download-now").textContent =
+      missing.length > 0 ? `Download ${missing.length} Missing Model${missing.length > 1 ? "s" : ""}` : "ติดตั้งครบแล้ว ✓";
+
+    $("modal-tpl-files").innerHTML = files
+      .map(
+        (f) => `
+      <div class="file-row">
+        <div class="file-row-left">
+          <div class="file-row-info">
+            <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+            <div class="file-row-sub">
+              <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
+              ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : `<span class="tag-pill accent">To Download</span>`}
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+  } catch (err) {
+    $("modal-tpl-files").innerHTML = `<div class="file-row"><span class="danger">${escapeHtml(err.message)}</span></div>`;
+  }
+}
+
+/* ==================== CIVITAI & HUGGING FACE DOWNLOADERS ==================== */
+async function handleCivitaiInspect(e) {
+  e.preventDefault();
+  const inputVal = $("civitai-input").value.trim();
+  const apiKey = $("civitai-key").value.trim();
+  if (apiKey) localStorage.setItem("civitai_api_key", apiKey);
+
+  const feedback = $("civitai-feedback");
+  const resultBox = $("civitai-result");
+  const btn = $("btn-civitai-inspect");
+
+  feedback.hidden = true;
+  resultBox.hidden = true;
+
+  if (!inputVal) {
+    feedback.textContent = "กรุณาวางลิงก์โมเดลหรือ ID จาก Civitai ก่อนครับ";
+    feedback.className = "inline-feedback error";
+    feedback.hidden = false;
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Inspecting...";
+  try {
+    const data = await apiFetch("/api/civitai/inspect", {
+      method: "POST",
+      body: JSON.stringify({ input: inputVal, api_key: apiKey || null }),
+    });
+    state.civitaiData = data;
+    renderCivitaiPreview(data);
+    resultBox.hidden = false;
+  } catch (err) {
+    feedback.textContent = err.message;
+    feedback.className = "inline-feedback error";
+    feedback.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Inspect Model";
+  }
+}
+
+function renderCivitaiPreview(data) {
+  $("civitai-type-badge").textContent = data.type || "MODEL";
+  $("civitai-title").textContent = data.name;
+  $("civitai-creator").textContent = `by @${data.creator} · Model #${data.modelId}`;
+
+  const thumb = $("civitai-thumb");
+  thumb.onerror = () => {
+    thumb.parentElement.hidden = true;
+  };
+  if (data.thumbnailUrl) {
+    thumb.src = data.thumbnailUrl;
+    thumb.parentElement.hidden = false;
+  } else {
+    thumb.removeAttribute("src");
+    thumb.parentElement.hidden = true;
+  }
+
+  populateDirectorySelect($("civitai-folder-select"), data.suggestedDirectory || "loras");
+
+  const verSelect = $("civitai-version-select");
+  verSelect.innerHTML = (data.versions || [])
+    .map(
+      (v) =>
+        `<option value="${escapeHtml(v.id)}" ${v.id === data.selectedVersionId ? "selected" : ""}>${escapeHtml(v.name)}${v.baseModel ? ` (${escapeHtml(v.baseModel)})` : ""}</option>`
+    )
+    .join("");
+
+  renderCivitaiVersionFiles(data.selectedVersionId || data.versions?.[0]?.id);
+}
+
+function renderCivitaiVersionFiles(versionId) {
+  const data = state.civitaiData;
+  if (!data) return;
+  const ver = (data.versions || []).find((v) => v.id === versionId) || data.versions?.[0];
+  if (!ver) return;
+
+  $("civitai-base-badge").textContent = ver.baseModel || ver.createdAt || "";
+  const thumb = $("civitai-thumb");
+  if (ver.thumbnailUrl) {
+    thumb.src = ver.thumbnailUrl;
+    thumb.parentElement.hidden = false;
+  } else if (data.thumbnailUrl) {
+    thumb.src = data.thumbnailUrl;
+    thumb.parentElement.hidden = false;
+  } else {
+    thumb.parentElement.hidden = true;
+  }
+
+  const list = $("civitai-files-list");
+  list.innerHTML = (ver.files || [])
+    .map(
+      (f, idx) => `
+      <div class="file-row">
+        <div class="file-row-left">
+          <div class="file-row-info">
+            <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+            <div class="file-row-sub">
+              <span class="mono">${formatBytes(f.sizeBytes)}</span>
+              ${f.format ? `<span class="tag-pill">${escapeHtml(f.format)}</span>` : ""}
+              ${f.fp ? `<span class="tag-pill">${escapeHtml(f.fp)}</span>` : ""}
+              ${f.primary ? `<span class="tag-pill accent">Primary</span>` : ""}
+              ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : ""}
+            </div>
+          </div>
+        </div>
+        <div class="file-row-right">
+          <button type="button" class="btn btn-primary sm" data-civitai-dl="${idx}">
+            ${f.installed ? "Re-download" : "Download"}
+          </button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  list.querySelectorAll("[data-civitai-dl]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const f = ver.files[Number(btn.dataset.civitaiDl)];
+      const folder = $("civitai-folder-select").value;
+      const apiKey = $("civitai-key").value.trim() || null;
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("/api/downloads", {
+          method: "POST",
+          body: JSON.stringify({
+            items: [
+              {
+                url: f.downloadUrl,
+                filename: f.name,
+                directory: folder,
+                source: "civitai",
+                api_key: apiKey,
+                force: Boolean(f.installed),
+              },
+            ],
+          }),
+        });
+        mergeJobs(res.jobs || []);
+        toast(`เริ่มดาวน์โหลด ${f.name} -> models/${folder}`, "success");
+      } catch (err) {
+        toast(`ดาวน์โหลดไม่สำเร็จ: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+async function handleCivitaiDirectDownload() {
+  const url = $("civitai-input").value.trim();
+  const folder = $("civitai-direct-folder").value;
+  const filename = $("civitai-direct-filename").value.trim() || null;
+  const apiKey = $("civitai-key").value.trim() || null;
+  if (!url) {
+    toast("กรุณาวาง Civitai Download URL ในช่องด้านบนก่อน", "error");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({
+        items: [{ url, filename, directory: folder, source: "civitai", api_key: apiKey }],
+      }),
+    });
+    mergeJobs(res.jobs || []);
+    toast(`ส่งงานดาวน์โหลดเข้าคิวแล้ว (-> models/${folder})`, "success");
+    switchView("queue");
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+/* Hugging Face Inspector & Repo Browser */
+async function handleHfInspect(e) {
+  e.preventDefault();
+  const inputVal = $("hf-input").value.trim();
+  const token = $("hf-token").value.trim();
+  if (token) localStorage.setItem("hf_token", token);
+
+  const feedback = $("hf-feedback");
+  const resultBox = $("hf-result");
+  const btn = $("btn-hf-inspect");
+
+  feedback.hidden = true;
+  resultBox.hidden = true;
+
+  if (!inputVal) {
+    feedback.textContent = "กรุณาวางลิงก์ Hugging Face หรือชื่อ repo เช่น Comfy-Org/z_image_turbo";
+    feedback.className = "inline-feedback error";
+    feedback.hidden = false;
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Scanning...";
+  try {
+    const data = await apiFetch("/api/huggingface/inspect", {
+      method: "POST",
+      body: JSON.stringify({ input: inputVal, api_key: token || null }),
+    });
+    state.hfData = data;
+    state.hfSelectedPaths = new Set();
+    state.hfFolderOverrides = {};
+
+    if (data.mode === "file" && data.files?.length === 1) {
+      state.hfSelectedPaths.add(data.files[0].path);
+    }
+
+    $("hf-file-filter").value = "";
+    renderHfFiles();
+    resultBox.hidden = false;
+
+    if (!data.files?.length) {
+      feedback.textContent = "ไม่พบไฟล์โมเดล (.safetensors / .gguf / .ckpt / .pt / .bin) ใน Repository นี้";
+      feedback.className = "inline-feedback info";
+      feedback.hidden = false;
+    }
+  } catch (err) {
+    feedback.textContent = err.message;
+    feedback.className = "inline-feedback error";
+    feedback.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Inspect / Browse";
+  }
+}
+
+function renderHfFiles() {
+  const data = state.hfData;
+  if (!data) return;
+  $("hf-mode-badge").textContent = data.mode === "file" ? "DIRECT FILE" : "REPOSITORY";
+  $("hf-repo-id").textContent = data.repoId;
+
+  const filter = ($("hf-file-filter").value || "").trim().toLowerCase();
+  const files = (data.files || []).filter(
+    (f) => !filter || f.path.toLowerCase().includes(filter) || f.name.toLowerCase().includes(filter)
+  );
+  $("hf-file-count").textContent = `(${files.length} model files)`;
+
+  const list = $("hf-files-list");
+  if (!files.length) {
+    list.innerHTML = `<div class="file-row"><span class="muted">ไม่พบไฟล์ที่ตรงกับตัวกรอง</span></div>`;
+    updateHfBatchButton();
+    return;
+  }
+
+  const dirs = BOOT.modelDirectories || [];
+  list.innerHTML = files
+    .map((f) => {
+      const checked = state.hfSelectedPaths.has(f.path);
+      const chosenDir = state.hfFolderOverrides[f.path] || f.suggestedDirectory || "checkpoints";
+      const opts = dirs
+        .map(
+          (d) =>
+            `<option value="${escapeHtml(d.id)}" ${d.id === chosenDir ? "selected" : ""}>models/${escapeHtml(d.id)}</option>`
+        )
+        .join("");
+
+      return `
+        <div class="file-row">
+          <div class="file-row-left">
+            <input type="checkbox" data-hf-check="${escapeHtml(f.path)}" ${checked ? "checked" : ""} />
+            <div class="file-row-info">
+              <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+              <div class="file-row-sub">
+                <span class="mono">${f.sizeBytes > 0 ? formatBytes(f.sizeBytes) : "Size auto"}</span>
+                <span class="mono muted">${escapeHtml(f.path)}</span>
+                ${f.installed ? `<span class="tag-pill emerald">Installed ✓</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="file-row-right">
+            <select data-hf-dir="${escapeHtml(f.path)}" aria-label="Destination folder">${opts}</select>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll("[data-hf-check]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const p = cb.dataset.hfCheck;
+      if (cb.checked) state.hfSelectedPaths.add(p);
+      else state.hfSelectedPaths.delete(p);
+      updateHfBatchButton();
+    });
+  });
+
+  list.querySelectorAll("[data-hf-dir]").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      state.hfFolderOverrides[sel.dataset.hfDir] = sel.value;
+    });
+  });
+
+  updateHfBatchButton();
+}
+
+function updateHfBatchButton() {
+  const btn = $("btn-hf-download-selected");
+  const files = (state.hfData?.files || []).filter((f) => state.hfSelectedPaths.has(f.path));
+  const totalBytes = files.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+  btn.disabled = files.length === 0;
+  btn.textContent =
+    files.length > 0
+      ? `Download Selected (${files.length}${totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ""})`
+      : "Download Selected (0)";
+}
+
+async function enqueueHfSelected() {
+  const files = (state.hfData?.files || []).filter((f) => state.hfSelectedPaths.has(f.path));
+  if (!files.length) return;
+
+  const token = $("hf-token").value.trim() || null;
+  const btn = $("btn-hf-download-selected");
+  btn.disabled = true;
+  try {
+    const items = files.map((f) => ({
+      url: f.url,
+      filename: f.name,
+      directory: state.hfFolderOverrides[f.path] || f.suggestedDirectory || "checkpoints",
+      source: "huggingface",
+      api_key: token,
+      force: Boolean(f.installed),
+    }));
+    const res = await apiFetch("/api/downloads", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    });
+    mergeJobs(res.jobs || []);
+    toast(`ส่ง ${items.length} ไฟล์จาก Hugging Face เข้าคิวแล้ว`, "success");
+    state.hfSelectedPaths.clear();
+    renderHfFiles();
+    switchView("queue");
+  } catch (err) {
+    toast(`ส่งเข้าคิวไม่สำเร็จ: ${err.message}`, "error");
+    btn.disabled = false;
+  }
+}
+
+/* ==================== DOWNLOAD QUEUE ==================== */
+function mergeJobs(incomingJobs) {
+  const map = new Map(state.jobs.map((j) => [j.id, j]));
+  for (const job of incomingJobs) {
+    map.set(job.id, job);
+  }
+  state.jobs = Array.from(map.values()).sort((a, b) =>
+    (b.createdAt || "").localeCompare(a.createdAt || "")
+  );
+  renderQueue();
+}
+
+function upsertJob(job) {
+  const idx = state.jobs.findIndex((j) => j.id === job.id);
+  if (idx >= 0) {
+    state.jobs[idx] = job;
+  } else {
+    state.jobs.unshift(job);
+  }
+  renderQueue();
+}
+
+function renderQueue() {
+  const active = state.jobs.filter((j) => j.status === "downloading");
+  const queued = state.jobs.filter((j) => j.status === "queued");
+  const done = state.jobs.filter((j) => j.status === "completed" || j.status === "skipped");
+  const failed = state.jobs.filter((j) => j.status === "failed" || j.status === "cancelled");
+
+  const activeTotal = active.length + queued.length;
+  const navBadge = $("nav-count-queue");
+  navBadge.textContent = String(activeTotal || state.jobs.length);
+  navBadge.classList.toggle("is-active", activeTotal > 0);
+
+  $("qstat-active").textContent = String(active.length);
+  $("qstat-queued").textContent = String(queued.length);
+  $("qstat-done").textContent = String(done.length);
+  $("qstat-failed").textContent = String(failed.length);
+
+  // Sidebar live transfer widget
+  const railWidget = $("rail-active-download");
+  if (active.length > 0) {
+    const first = active[0];
+    railWidget.hidden = false;
+    $("rail-dl-pct").textContent = `${Math.round(first.progress)}%`;
+    $("rail-dl-name").textContent = first.filename;
+    $("rail-dl-bar").style.width = `${Math.min(100, first.progress)}%`;
+    const metaParts = [formatSpeed(first.speedBps), formatEta(first.etaSeconds)].filter(Boolean);
+    $("rail-dl-meta").textContent = metaParts.join(" · ") || `models/${first.directory}`;
+  } else {
+    railWidget.hidden = true;
+  }
+
+  const container = $("queue-list");
+  if (!state.jobs.length) {
+    container.innerHTML = `<div class="empty-state"><strong>ยังไม่มีรายการดาวน์โหลด</strong><span>เลือก Workflow จากหน้า Templates หรือวางลิงก์ในหน้า Model Downloaders เพื่อเริ่มดาวน์โหลด</span></div>`;
+    return;
+  }
+
+  container.innerHTML = state.jobs
+    .map((job) => {
+      const statusBadgeClass =
+        job.status === "completed" || job.status === "skipped"
+          ? "emerald"
+          : job.status === "downloading"
+            ? "accent"
+            : job.status === "failed"
+              ? "danger"
+              : "";
+      const fillClass =
+        job.status === "completed" || job.status === "skipped"
+          ? "done"
+          : job.status === "failed"
+            ? "failed"
+            : "";
+
+      const canCancel = job.status === "queued" || job.status === "downloading";
+      const canRetry = job.status === "failed" || job.status === "cancelled";
+
+      const bytesInfo =
+        job.totalBytes > 0
+          ? `${formatBytes(job.downloadedBytes)} / ${formatBytes(job.totalBytes)}`
+          : job.downloadedBytes > 0
+            ? formatBytes(job.downloadedBytes)
+            : "";
+      const speedEta = [formatSpeed(job.speedBps), formatEta(job.etaSeconds) ? `ETA ${formatEta(job.etaSeconds)}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+
+      return `
+        <div class="job-card status-${escapeHtml(job.status)}">
+          <div class="job-head">
+            <div>
+              <div class="job-title mono">${escapeHtml(job.filename)}</div>
+              <div class="job-meta">
+                <span class="tag-pill ${statusBadgeClass}">${escapeHtml(job.status.toUpperCase())}</span>
+                <span class="tag-pill mono">models/${escapeHtml(job.directory)}</span>
+                <span class="tag-pill">${escapeHtml(job.source)}</span>
+                ${job.engine ? `<span class="tag-pill cyan mono">${escapeHtml(job.engine)}</span>` : ""}
+                ${job.workflowName ? `<span class="muted">${escapeHtml(job.workflowName)}</span>` : ""}
+              </div>
+            </div>
+            <div class="job-actions">
+              ${canCancel ? `<button type="button" class="btn btn-surface sm" data-job-cancel="${escapeHtml(job.id)}">Cancel</button>` : ""}
+              ${canRetry ? `<button type="button" class="btn btn-surface sm" data-job-retry="${escapeHtml(job.id)}">Retry</button>` : ""}
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${fillClass}" style="width: ${Math.min(100, job.progress)}%"></div>
+          </div>
+          <div class="job-foot mono">
+            <span>${Math.round(job.progress)}% ${bytesInfo ? `· ${bytesInfo}` : ""}</span>
+            <span>${escapeHtml(speedEta)}</span>
+          </div>
+          ${job.error ? `<div class="job-error mono">${escapeHtml(job.error)}</div>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+/* ==================== INSTALLED LIBRARY ==================== */
+async function loadLibrary() {
+  try {
+    const [modelsData, nodesData] = await Promise.all([
+      apiFetch("/api/models"),
+      apiFetch("/api/custom-nodes"),
+    ]);
+    state.libraryModels = modelsData;
+    state.libraryNodes = nodesData.nodes || [];
+
+    $("nav-count-models").textContent = String(modelsData.totalCount || 0);
+    $("lib-models-summary").textContent = `${modelsData.totalCount || 0} files · ${formatBytes(modelsData.totalBytes || 0)}`;
+    $("lib-nodes-summary").textContent = `${state.libraryNodes.length} nodes`;
+
+    renderLibraryModels();
+    renderLibraryNodes();
+  } catch (err) {
+    toast(`อ่านข้อมูล Library ไม่สำเร็จ: ${err.message}`, "error");
+  }
+}
+
+function renderLibraryModels() {
+  const wrap = $("library-models-list");
+  const cats = state.libraryModels?.categories || {};
+  const q = state.librarySearch.trim().toLowerCase();
+
+  const groupsHtml = Object.entries(cats)
+    .map(([category, items]) => {
+      const filtered = items.filter(
+        (m) => !q || m.name.toLowerCase().includes(q) || category.toLowerCase().includes(q)
+      );
+      if (!filtered.length) return "";
+      const catBytes = filtered.reduce((acc, m) => acc + (m.sizeBytes || 0), 0);
+      return `
+        <div class="lib-group">
+          <div class="lib-group-head">
+            <span class="mono">models/${escapeHtml(category)}</span>
+            <span class="mono muted">${filtered.length} files · ${formatBytes(catBytes)}</span>
+          </div>
+          <div class="file-rows">
+            ${filtered
+              .map(
+                (m) => `
+              <div class="file-row">
+                <div class="file-row-left">
+                  <div class="file-row-info">
+                    <div class="file-row-name mono">${escapeHtml(m.name)}</div>
+                    <div class="file-row-sub mono">
+                      <span>${formatBytes(m.sizeBytes)}</span>
+                      <span>${escapeHtml(m.relativePath)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="file-row-right">
+                  <button type="button" class="btn btn-danger-ghost sm" data-delete-model="${escapeHtml(m.relativePath)}">Delete</button>
+                </div>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join("");
+
+  wrap.innerHTML =
+    groupsHtml ||
+    `<div class="empty-state"><strong>ยังไม่มีไฟล์โมเดลในเครื่อง</strong><span>เริ่มต้นได้ทันทีโดยเลือก Workflow จากหน้า Workflow Templates</span></div>`;
+}
+
+function renderLibraryNodes() {
+  const wrap = $("library-nodes-list");
+  if (!state.libraryNodes.length) {
+    wrap.innerHTML = `<div class="empty-state" style="grid-column: 1/-1;"><strong>ไม่พบ Custom Nodes</strong></div>`;
+    return;
+  }
+  wrap.innerHTML = state.libraryNodes
+    .map(
+      (n) => `
+      <div class="node-card">
+        <div>
+          <div class="node-card-name">${escapeHtml(n.name)}</div>
+          <span class="tag-pill ${n.installed ? "emerald" : ""}" style="margin-top:4px;">${n.installed ? "Installed" : "Pending Setup"}</span>
+        </div>
+        ${n.url ? `<a href="${escapeHtml(n.url)}" target="_blank" rel="noopener" class="mono">GitHub ↗</a>` : ""}
+      </div>
+    `
+    )
+    .join("");
+}
+
+/* ==================== REALTIME LOGS ==================== */
+function matchesLogFilter(entry) {
+  if (state.logLevel !== "all" && entry.level !== state.logLevel) return false;
+  if (state.logSearch) {
+    return (entry.text || "").toLowerCase().includes(state.logSearch);
   }
   return true;
-})();
+}
 
-/**
- * Convert a template string into HTML DOM nodes
- * @param  {String} str The template string
- * @return {Node}       The template HTML
- */
-var stringToHTML = function (str) {
-  // Otherwise, fallback to old-school method
-  var dom = document.createElement("div");
-  dom.className = "log-line";
-  dom.innerHTML = str;
-  return dom;
-};
+function createLogRowElement(entry) {
+  const row = document.createElement("div");
+  row.className = `log-row level-${entry.level || "info"}`;
+  const ts = document.createElement("span");
+  ts.className = "log-ts";
+  ts.textContent = entry.ts || "";
+  const msg = document.createElement("span");
+  msg.className = "log-msg";
+  msg.textContent = entry.text || "";
+  row.append(ts, msg);
+  return row;
+}
 
-function initializeWebSocket() {
+function renderAllLogs() {
+  const term = $("log-terminal");
+  const frag = document.createDocumentFragment();
+  for (const entry of state.logs) {
+    if (matchesLogFilter(entry)) {
+      frag.appendChild(createLogRowElement(entry));
+    }
+  }
+  term.replaceChildren(frag);
+  if (state.autoScroll) scrollTerminalToBottom();
+}
 
-  // websocket connection handle here
-
-  try {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    console.log("Connecting to WebSocket:", wsUrl);
-
-    socket = new WebSocket(wsUrl);
-
-    socket.onopen = function () {
-      console.log("WebSocket connected");
-      reconnectAttempts = 0;
-    };
-
-    socket.onmessage = function (event) {
-      const msg = JSON.parse(event.data);
-      if (msg.type === "new_log_line") {
-        appendLogWs(msg);
-      } else if (msg.type === "download") {
-        const button_source = sourceMapping[msg.data.source];
-        const status_source = statusMapping[msg.data.source];
-
-        const btn = document.getElementById(button_source);
-        const statusDiv = document.getElementById(status_source);
-
-        switch (msg.data.status) {
-          case "success":
-            btn.disabled = false;
-            statusDiv.textContent = "Download Completed";
-            statusDiv.className = "status-message status-success";
-            break;
-          case "failed":
-            btn.disabled = false;
-            statusDiv.textContent = `Download Error ${msg.data.detail}`;
-            statusDiv.className = "status-message status-error";
-            break;
-          case "downloading":
-            btn.disabled = true;
-            statusDiv.textContent = "Downloading...";
-            statusDiv.className = "status-message";
-            break;
-        }
-      }
-    };
-
-    socket.onclose = function () {
-      console.log("WebSocket disconnected");
-      // Attempt to reconnect
-      if (reconnectAttempts < maxReconnectAttempts) {
-        reconnectAttempts++;
-        console.log(
-          `Attempting to reconnect (${reconnectAttempts}/${maxReconnectAttempts})...`
-        );
-        setTimeout(() => initializeWebSocket(), 2000 * reconnectAttempts);
-      }
-    };
-
-    socket.onerror = function () {
-      startAutoPoll();
-      console.error("WebSocket error:", error);
-    };
-  } catch (e) {
-    console.error("WebSocket initialization failed:", e);
+function appendLogEntry(entry) {
+  state.logs.push(entry);
+  if (state.logs.length > 1500) {
+    state.logs.shift();
+  }
+  if (!matchesLogFilter(entry)) return;
+  const term = $("log-terminal");
+  term.appendChild(createLogRowElement(entry));
+  while (term.childNodes.length > 1000) {
+    term.removeChild(term.firstChild);
+  }
+  if (state.autoScroll) {
+    scrollTerminalToBottom();
   }
 }
 
-function appendLogWs(data) {
-
-  // append logs + scroll down and remove element when it more than 500 lines.
-
-  const logBox = document.getElementById("log-box");
-  const parsed = stringToHTML(data.line);
-
-  // Only update if content actually changed
-  isUpdating = true;
-
-  // Save current scroll position and check if scrolled to bottom
-  const wasAtBottom =
-    isScrolledToBottom(logBox) || (autoScroll && !userScrolled);
-  const scrollPos = logBox.scrollTop;
-
-  // Update content with minimal flickering
-  requestAnimationFrame(() => {
-    logBox.style.opacity = "0.7";
-
-    logBox.appendChild(parsed);
-    // Use timeout to allow the opacity transition to happen
-    setTimeout(() => {
-      logBox.style.opacity = "1";
-
-      if (logBox.childNodes.length > 500) {
-        logBox.removeChild(logBox.firstChild);
-      }
-
-      // Maintain scroll position
-      if (wasAtBottom) {
-        scrollToBottom(logBox);
-      } else {
-        logBox.scrollTop = scrollPos;
-      }
-
-      isUpdating = false;
-    }, 50);
-  });
+function scrollTerminalToBottom() {
+  const term = $("log-terminal");
+  if (term) term.scrollTop = term.scrollHeight;
 }
 
-function updateLogBoxSmoothly(logs) {
+/* ==================== WEBSOCKET ==================== */
+function connectWebSocket() {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const url = `${protocol}//${window.location.host}/ws`;
+  const dot = $("ws-live-dot");
 
-  // for logs polling method.
+  try {
+    const ws = new WebSocket(url);
+    state.ws = ws;
 
-  if (!logs || isUpdating) return;
+    ws.onopen = () => {
+      state.wsReconnectAttempt = 0;
+      dot?.classList.add("online");
+    };
 
-  const logBox = document.getElementById("log-box");
+    ws.onmessage = (event) => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
 
-  // Generate simple hash of the log content to check for changes
-  const hash = generateRandomString(10);
+      switch (msg.type) {
+        case "init":
+          if (msg.data.comfyui) renderComfyStatus(msg.data.comfyui);
+          if (msg.data.downloads) mergeJobs(msg.data.downloads);
+          if (msg.data.logs) {
+            state.logs = msg.data.logs;
+            renderAllLogs();
+          }
+          break;
+        case "log_line":
+          appendLogEntry(msg.data);
+          break;
+        case "download_update":
+          upsertJob(msg.data);
+          break;
+        case "comfyui_status":
+          renderComfyStatus(msg.data);
+          break;
+        case "models_changed":
+          loadLibrary();
+          if (state.selectedTemplates.size > 0) {
+            resolveSelectedTemplates(Array.from(state.selectedTemplates));
+          }
+          break;
+      }
+    };
 
-  if (hash !== lastLogHash) {
-    // Only update if content actually changed
-    isUpdating = true;
+    ws.onclose = () => {
+      dot?.classList.remove("online");
+      state.wsReconnectAttempt++;
+      const delay = Math.min(12000, 1500 * state.wsReconnectAttempt);
+      setTimeout(connectWebSocket, delay);
+    };
 
-    // Save current scroll position and check if scrolled to bottom
-    const wasAtBottom =
-      isScrolledToBottom(logBox) || (autoScroll && !userScrolled);
-    const scrollPos = logBox.scrollTop;
+    ws.onerror = () => {
+      dot?.classList.remove("online");
+    };
+  } catch (err) {
+    console.error("WebSocket error:", err);
+  }
+}
 
-    // Update content with minimal flickering
-    requestAnimationFrame(() => {
-      logBox.style.opacity = "0.7";
+/* ==================== EVENT BINDINGS & INIT ==================== */
+function bindEvents() {
+  // Navigation
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+  $("rail-active-download").addEventListener("click", () => switchView("queue"));
 
-      // Use timeout to allow the opacity transition to happen
+  // Promo banner dismiss
+  if (localStorage.getItem("dismiss_promo_ads2") === "1") {
+    $("promo-banner").hidden = true;
+  }
+  $("btn-dismiss-promo").addEventListener("click", () => {
+    $("promo-banner").hidden = true;
+    localStorage.setItem("dismiss_promo_ads2", "1");
+  });
+
+  // ComfyUI controls
+  $("btn-restart-comfyui").addEventListener("click", () => runComfyAction("restart"));
+  $("btn-comfy-menu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $("comfy-popover");
+    const isHidden = pop.hidden;
+    pop.hidden = !isHidden;
+    $("btn-comfy-menu").setAttribute("aria-expanded", String(isHidden));
+  });
+  $("menu-comfy-restart").addEventListener("click", () => runComfyAction("restart"));
+  $("menu-comfy-start").addEventListener("click", () => runComfyAction("start"));
+  $("menu-comfy-stop").addEventListener("click", () => runComfyAction("stop"));
+  document.addEventListener("click", (e) => {
+    if (!$("restart-split").contains(e.target)) {
+      $("comfy-popover").hidden = true;
+    }
+  });
+
+  // Templates controls
+  $("btn-refresh-templates").addEventListener("click", () => loadTemplates(true));
+  $("template-search").addEventListener("input", (e) => {
+    state.searchQuery = e.target.value;
+    state.visibleLimit = 48;
+    renderTemplateGrid();
+  });
+  $("template-sort").addEventListener("change", (e) => {
+    state.sortBy = e.target.value;
+    renderTemplateGrid();
+  });
+  $("template-categories").addEventListener("click", (e) => {
+    const btn = e.target.closest(".cat-pill");
+    if (!btn) return;
+    state.activeCategory = btn.dataset.cat;
+    state.visibleLimit = 48;
+    renderCategories();
+    renderTemplateGrid();
+  });
+  $("template-grid").addEventListener("click", (e) => {
+    const inspectBtn = e.target.closest("[data-inspect-tpl]");
+    if (inspectBtn) {
+      e.stopPropagation();
+      openTemplateModal(inspectBtn.dataset.inspectTpl);
+      return;
+    }
+    const card = e.target.closest(".tpl-card");
+    if (card) {
+      toggleTemplateSelection(card.dataset.tpl);
+    }
+  });
+  $("btn-load-more-templates").addEventListener("click", () => {
+    state.visibleLimit += 48;
+    renderTemplateGrid();
+  });
+
+  // Keyboard "/" focuses search on Templates view
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && state.view === "templates" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      $("template-search").focus();
+    } else if (e.key === "Escape" && !$("template-modal").hidden) {
+      $("template-modal").hidden = true;
+    }
+  });
+
+  // Selection Dock
+  $("dock-workflow-chips").addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-remove-tpl]");
+    if (rm) toggleTemplateSelection(rm.dataset.removeTpl);
+  });
+  $("btn-dock-clear").addEventListener("click", () => {
+    state.selectedTemplates.clear();
+    renderTemplateGrid();
+    updateSelectionDock();
+  });
+  $("btn-dock-review").addEventListener("click", () => {
+    state.dockDrawerOpen = !state.dockDrawerOpen;
+    $("dock-drawer").hidden = !state.dockDrawerOpen;
+  });
+  $("btn-dock-close-drawer").addEventListener("click", () => {
+    state.dockDrawerOpen = false;
+    $("dock-drawer").hidden = true;
+  });
+  $("btn-dock-select-missing").addEventListener("click", () => {
+    if (!state.resolvedPlan) return;
+    state.selectedFileIds = new Set(
+      (state.resolvedPlan.files || []).filter((f) => !f.installed).map((f) => f.id)
+    );
+    renderDockPlan();
+  });
+  $("dock-files-list").addEventListener("change", (e) => {
+    const cb = e.target.closest("[data-dock-file]");
+    if (!cb) return;
+    if (cb.checked) state.selectedFileIds.add(cb.dataset.dockFile);
+    else state.selectedFileIds.delete(cb.dataset.dockFile);
+    renderDockPlan();
+  });
+  $("btn-dock-download").addEventListener("click", enqueueDockFiles);
+
+  // Single Template Modal
+  $("btn-close-modal").addEventListener("click", () => ($("template-modal").hidden = true));
+  $("template-modal").addEventListener("click", (e) => {
+    if (e.target === $("template-modal")) $("template-modal").hidden = true;
+  });
+  $("btn-modal-toggle-select").addEventListener("click", () => {
+    if (!state.modalTemplate) return;
+    toggleTemplateSelection(state.modalTemplate.name);
+    $("btn-modal-toggle-select").textContent = state.selectedTemplates.has(state.modalTemplate.name)
+      ? "Remove from Selection"
+      : "Add to Selection";
+  });
+  $("btn-modal-download-now").addEventListener("click", async () => {
+    const files = (state.modalResolved?.files || []).filter((f) => !f.installed);
+    if (!files.length) return;
+    const btn = $("btn-modal-download-now");
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/downloads", {
+        method: "POST",
+        body: JSON.stringify({
+          items: files.map((f) => ({
+            url: f.url,
+            filename: f.name,
+            directory: f.directory,
+            source: "template",
+            workflow_name: state.modalTemplate?.title,
+          })),
+        }),
+      });
+      mergeJobs(res.jobs || []);
+      $("template-modal").hidden = true;
+      toast(`เริ่มดาวน์โหลด ${files.length} ไฟล์สำหรับ ${state.modalTemplate?.title}`, "success");
+      switchView("queue");
+    } catch (err) {
+      toast(err.message, "error");
+      btn.disabled = false;
+    }
+  });
+
+  // Downloaders tabs
+  document.querySelectorAll("[data-dl-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.dlTab;
+      document.querySelectorAll("[data-dl-tab]").forEach((t) => t.classList.toggle("active", t === tab));
+      document.querySelectorAll(".downloader-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `panel-${target}`);
+      });
+    });
+  });
+
+  // Password reveal toggles
+  document.querySelectorAll("[data-toggle-pw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const inp = $(btn.dataset.togglePw);
+      inp.type = inp.type === "password" ? "text" : "password";
+    });
+  });
+
+  // Civitai & HF forms
+  $("civitai-inspect-form").addEventListener("submit", handleCivitaiInspect);
+  $("civitai-version-select").addEventListener("change", (e) => renderCivitaiVersionFiles(e.target.value));
+  $("btn-civitai-direct").addEventListener("click", handleCivitaiDirectDownload);
+
+  $("hf-inspect-form").addEventListener("submit", handleHfInspect);
+  $("hf-file-filter").addEventListener("input", renderHfFiles);
+  $("btn-hf-download-selected").addEventListener("click", enqueueHfSelected);
+
+  // Queue actions
+  $("btn-clear-finished").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/downloads/finished", { method: "DELETE" });
+      state.jobs = res.jobs || [];
+      renderQueue();
+      toast(`ล้างรายการที่เสร็จแล้ว ${res.removed || 0} รายการ`);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("queue-list").addEventListener("click", async (e) => {
+    const cancelBtn = e.target.closest("[data-job-cancel]");
+    if (cancelBtn) {
+      cancelBtn.disabled = true;
+      try {
+        const job = await apiFetch(`/api/downloads/${cancelBtn.dataset.jobCancel}/cancel`, { method: "POST" });
+        upsertJob(job);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+      return;
+    }
+    const retryBtn = e.target.closest("[data-job-retry]");
+    if (retryBtn) {
+      retryBtn.disabled = true;
+      try {
+        const job = await apiFetch(`/api/downloads/${retryBtn.dataset.jobRetry}/retry`, { method: "POST" });
+        upsertJob(job);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+  });
+
+  // Library tabs & actions
+  document.querySelectorAll("[data-lib-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.libTab;
+      document.querySelectorAll("[data-lib-tab]").forEach((t) => t.classList.toggle("active", t === tab));
+      document.querySelectorAll(".library-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `panel-lib-${target}`);
+      });
+    });
+  });
+  $("btn-refresh-library").addEventListener("click", () => loadLibrary());
+  $("library-search").addEventListener("input", (e) => {
+    state.librarySearch = e.target.value;
+    renderLibraryModels();
+  });
+
+  // Safe 2-click inline delete for installed models
+  $("library-models-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-delete-model]");
+    if (!btn) return;
+    if (!btn.classList.contains("confirming")) {
+      btn.classList.add("confirming");
+      btn.textContent = "Confirm?";
       setTimeout(() => {
-        logBox.innerHTML = logs;
-        logBox.style.opacity = "1";
-
-        // Maintain scroll position
-        if (wasAtBottom) {
-          scrollToBottom(logBox);
-        } else {
-          logBox.scrollTop = scrollPos;
+        if (btn.isConnected) {
+          btn.classList.remove("confirming");
+          btn.textContent = "Delete";
         }
-
-        lastLogHash = hash;
-        isUpdating = false;
-      }, 50);
-    });
-  }
-}
-
-function isScrolledToBottom(element) {
-
-  // check scroll?
-
-  return (
-    Math.abs(element.scrollHeight - element.scrollTop - element.clientHeight) <
-    1
-  );
-}
-
-function scrollToBottom(element) {
-  
-  // scroll to bottom
-
-  element.scrollTop = element.scrollHeight;
-}
-
-function toggleAutoScroll() {
-
-  // toggle switch
-
-  autoScroll = !autoScroll;
-  userScrolled = false;
-
-  // If turning on auto-scroll, immediately scroll to bottom
-  if (autoScroll) {
-    const logBox = document.getElementById("log-box");
-    scrollToBottom(logBox);
-  }
-
-  // Save preference
-  localStorage.setItem("autoScroll", autoScroll ? "true" : "false");
-  console.log("Auto-scroll " + (autoScroll ? "enabled" : "disabled"));
-}
-
-function fetchLatestLogs(isManualRefresh) {
-
-  // fallback when ws is not support.
-
-  if (isUpdating && !isManualRefresh) return;
-
-  console.log("Fetching latest logs...");
-  fetch("/logs", {
-    method: "GET",
-    cache: "no-cache",
-    headers: {
-      "Cache-Control": "no-cache",
-      Pragma: "no-cache",
-    },
-  })
-    .then((response) => response.json())
-    .then((data) => {
-      if (data && data.logs) {
-        console.log("Latest logs received, updating display");
-        updateLogBoxSmoothly(data.logs);
-      } else {
-        console.warn("No logs data in response");
-        document.getElementById("log-box").style.opacity = "1";
-      }
-    })
-    .catch((error) => {
-      console.error("Error fetching logs:", error);
-      document.getElementById("log-box").style.opacity = "1";
-    });
-}
-
-// Auto-poll for logs every 3 seconds as fallback
-function startAutoPoll() {
-  console.log("Starting auto polling");
-  setInterval(() => fetchLatestLogs(false), 3000);
-}
-
-// download from civitai website
-async function downloadFromCivitai() {
-  const url = document.getElementById("modelUrl").value;
-  const apiKey = document.getElementById("apiKey").value;
-  const modelType = document.getElementById("modelType").value;
-  const statusDiv = document.getElementById("downloadStatus");
-
-  const civitaibutton = document.getElementById("civitaibutton");
-
-  try {
-    const response = await fetch("/download/civitai", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: url,
-        api_key: apiKey,
-        model_type: modelType,
-      }),
-    });
-
-    if (response.status === 204) {
-      civitaibutton.disabled = true;
-
-      statusDiv.className = "status-message";
-      statusDiv.style.display = "block";
-      statusDiv.textContent = "Downloading...";
-    } else {
-      const data = await response.json();
-
-      throw { message: data.detail };
-    }
-  } catch (error) {
-    statusDiv.textContent = "Error: " + error.message;
-    statusDiv.className = "status-message status-error";
-  }
-}
-
-// download from huggingface website 
-async function downloadFromHuggingFace() {
-  const url = document.getElementById("hfUrl").value;
-  const token = document.getElementById("hfToken").value;
-  const modelType = document.getElementById("hfModelType").value;
-  const statusDiv = document.getElementById("hfDownloadStatus");
-
-  const huggingfacebutton = document.getElementById("huggingfacebutton");
-
-  try {
-    const response = await fetch("/download/huggingface", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: url,
-        api_key: token,
-        model_type: modelType,
-      }),
-    });
-
-    if (response.status === 204) {
-      huggingfacebutton.disabled = true;
-
-      statusDiv.className = "status-message";
-      statusDiv.style.display = "block";
-      statusDiv.textContent = "Downloading...";
-    } else {
-      const data = await response.json();
-      throw { message: data.detail };
-    }
-  } catch (error) {
-    statusDiv.textContent = "Error: " + error.message;
-    statusDiv.className = "status-message status-error";
-  }
-}
-
-// download from google drive
-async function downloadFromGoogleDrive() {
-  const url = document.getElementById("gdUrl").value;
-  const modelType = document.getElementById("gdModelType").value;
-  const filename = document.getElementById("gdFilename").value;
-  const statusDiv = document.getElementById("gdDownloadStatus");
-
-  const gdrivebutton = document.getElementById("gdrivebutton");
-
-  try {
-    const response = await fetch("/download/googledrive", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: url,
-        model_type: modelType,
-        filename: filename,
-      }),
-    });
-
-    if (response.status === 204) {
-      gdrivebutton.disabled = true;
-
-      statusDiv.className = "status-message";
-      statusDiv.style.display = "block";
-      statusDiv.textContent = "Downloading...";
-    } else {
-      const data = await response.json();
-      throw { message: data.detail };
-    }
-  } catch (error) {
-    statusDiv.textContent = "Error: " + error.message;
-    statusDiv.className = "status-message status-error";
-  }
-}
-
-function switchTab(tabName) {
-  // Hide all downloaders
-  document.querySelectorAll(".downloader").forEach((downloader) => {
-    downloader.classList.remove("active");
-  });
-
-  // Deactivate all tabs
-  document.querySelectorAll(".tab").forEach((tab) => {
-    tab.classList.remove("active");
-  });
-
-  // Activate the selected tab and downloader
-  document.getElementById(tabName + "-tab").classList.add("active");
-  document.getElementById(tabName + "-downloader").classList.add("active");
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-  console.log("Page loaded, initializing systems");
-
-  // Initialize WebSocket and fallback polling
-  initializeWebSocket();
-
-  // Initialize tabs - start with Civitai tab active
-  switchTab("civitai");
-
-  // Set up auto-scroll toggle from saved preference
-  const logBox = document.getElementById("log-box");
-  const savedAutoScroll = localStorage.getItem("autoScroll");
-  if (savedAutoScroll !== null) {
-    autoScroll = savedAutoScroll === "true";
-    document.getElementById("auto-scroll-toggle").checked = autoScroll;
-    scrollToBottom(logBox);
-  }
-
-  // Add scroll listener to detect when user manually scrolls
-  logBox.addEventListener("scroll", function () {
-    // Only mark as user scrolled if auto-scroll is on and they scroll up
-    if (autoScroll && !isScrolledToBottom(logBox)) {
-      userScrolled = true;
+      }, 3500);
+      return;
     }
 
-    // If they scroll to bottom, reset userScrolled
-    if (isScrolledToBottom(logBox)) {
-      userScrolled = false;
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/models", {
+        method: "DELETE",
+        body: JSON.stringify({ relative_path: btn.dataset.deleteModel }),
+      });
+      toast(`ลบ ${res.deleted} แล้ว (คืนพื้นที่ ${formatBytes(res.freedBytes)})`, "success");
+      loadLibrary();
+      pollSystem();
+    } catch (err) {
+      toast(err.message, "error");
+      btn.disabled = false;
     }
   });
-});
+
+  // Realtime Logs controls
+  $("log-level-filters").addEventListener("click", (e) => {
+    const btn = e.target.closest(".pill-btn");
+    if (!btn) return;
+    state.logLevel = btn.dataset.level;
+    $("log-level-filters").querySelectorAll(".pill-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderAllLogs();
+  });
+  $("log-search").addEventListener("input", (e) => {
+    state.logSearch = e.target.value.trim().toLowerCase();
+    renderAllLogs();
+  });
+  $("log-autoscroll").addEventListener("change", (e) => {
+    state.autoScroll = e.target.checked;
+    if (state.autoScroll) scrollTerminalToBottom();
+  });
+  $("btn-clear-logs").addEventListener("click", () => {
+    state.logs = [];
+    $("log-terminal").replaceChildren();
+  });
+  $("btn-copy-logs").addEventListener("click", async () => {
+    const text = state.logs.map((l) => `[${l.ts}] ${l.text}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("คัดลอก Log ไปยังคลิปบอร์ดแล้ว", "success");
+    } catch {
+      toast("ไม่สามารถคัดลอก Log ได้", "error");
+    }
+  });
+}
+
+function init() {
+  // Restore saved API keys from localStorage
+  const savedCivitai = localStorage.getItem("civitai_api_key");
+  if (savedCivitai) $("civitai-key").value = savedCivitai;
+  const savedHf = localStorage.getItem("hf_token");
+  if (savedHf) $("hf-token").value = savedHf;
+
+  populateDirectorySelect($("civitai-direct-folder"), "loras");
+  renderEnvStatus(BOOT.envStatus);
+  bindEvents();
+  connectWebSocket();
+  pollSystem();
+  loadTemplates();
+  loadLibrary();
+
+  setInterval(pollSystem, 8000);
+}
+
+document.addEventListener("DOMContentLoaded", init);

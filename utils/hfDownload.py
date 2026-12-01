@@ -6,7 +6,7 @@ from urllib.parse import unquote, urlparse
 from utils.hfAuth import get_hf_token
 
 # https://huggingface.co/<repo>/resolve/<revision>/<path within the repo>
-_RESOLVE_RE = re.compile(r"^/(?P<repo>.+?)/resolve/(?P<revision>[^/]+)/(?P<path>.+)$")
+_RESOLVE_RE = re.compile(r"^/(?P<repo>.+?)/(?:resolve|blob)/(?P<revision>[^/]+)/(?P<path>.+)$")
 
 # Only the site itself serves repos; the CDN hosts it redirects to do not
 _REPO_HOSTS = ("huggingface.co", "hf.co")
@@ -14,8 +14,21 @@ _REPO_HOSTS = ("huggingface.co", "hf.co")
 _REPO_TYPE_PREFIXES = {"datasets": "dataset", "spaces": "space"}
 
 
+def normalize_hf_file_url(url: str) -> str:
+    """Convert Hugging Face /blob/ links into direct /resolve/ download links."""
+    info = parse_hf_url(url)
+    if not info:
+        return url
+    prefix = ""
+    if info["repo_type"] == "dataset":
+        prefix = "datasets/"
+    elif info["repo_type"] == "space":
+        prefix = "spaces/"
+    return f"https://huggingface.co/{prefix}{info['repo_id']}/resolve/{info['revision']}/{info['path']}"
+
+
 def parse_hf_url(url):
-    """Split a Hugging Face resolve URL into the parts hf_hub_download needs.
+    """Split a Hugging Face resolve or blob URL into the parts hf_hub_download needs.
 
     Returns None for anything else, including CDN links, which have to keep
     going through aria2c.
@@ -61,12 +74,15 @@ def hf_client_enabled():
     )
 
 
-def download_via_hf(url, output_dir, filename, staging_root="/workspace/.hf_staging"):
+def download_via_hf(
+    url,
+    output_dir,
+    filename,
+    staging_root="/workspace/.hf_staging",
+    explicit_token=None,
+    tqdm_class=None,
+):
     """Fetch one file with huggingface_hub, which uses Xet where the repo has it.
-
-    Xet transfers content-defined chunks and reuses any it already holds, so a
-    model that mostly overlaps one already downloaded costs only its differing
-    chunks. aria2c talks to the plain LFS CDN and gets none of that.
 
     Blocking - call it from a thread. Returns the final path.
     """
@@ -80,15 +96,19 @@ def download_via_hf(url, output_dir, filename, staging_root="/workspace/.hf_stag
     staging = os.path.join(staging_root, re.sub(r"[^\w.-]", "_", filename))
     os.makedirs(staging, exist_ok=True)
 
+    kwargs = {
+        "repo_id": info["repo_id"],
+        "repo_type": info["repo_type"],
+        "revision": info["revision"],
+        "filename": info["path"],
+        "local_dir": staging,
+        "token": get_hf_token(explicit_token),
+    }
+    if tqdm_class is not None:
+        kwargs["tqdm_class"] = tqdm_class
+
     try:
-        staged_path = hf_hub_download(
-            repo_id=info["repo_id"],
-            repo_type=info["repo_type"],
-            revision=info["revision"],
-            filename=info["path"],
-            local_dir=staging,
-            token=get_hf_token(),
-        )
+        staged_path = hf_hub_download(**kwargs)
 
         os.makedirs(output_dir, exist_ok=True)
         target = os.path.join(output_dir, filename)

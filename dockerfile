@@ -38,12 +38,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     "tornado<6.5.9" \
     nodejs \
     requests \
+    httpx \
     fastapi \
     uvicorn \
     websockets \
     pydantic \
     jinja2 \
-    gdown \
     "huggingface_hub[hf_xet]" \
     onnxruntime-gpu \
     pip \
@@ -59,15 +59,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && echo "c.NotebookApp.allow_remote_access = True" >> /root/.jupyter/jupyter_notebook_config.py
 
 WORKDIR /notebooks
-RUN mkdir -p /workspace /notebooks/dto /notebooks/static /notebooks/utils /notebooks/workers
-COPY start.sh log_viewer.py download_models.py ./
-COPY ./constants/ ./constants/
+RUN mkdir -p /workspace /notebooks/services /notebooks/dto /notebooks/static /notebooks/utils /notebooks/templates
+COPY start.sh log_viewer.py ./
+COPY ./services/ ./services/
 COPY ./dto/ ./dto/
 COPY ./static/ ./static/
-COPY ./workers/ ./workers/
 COPY ./utils/ ./utils/
 COPY ./templates/ ./templates/
-COPY models_config.json /workspace
 
 RUN chmod +x *.sh
 
