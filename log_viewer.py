@@ -64,8 +64,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="ComfyUI Studio Dashboard v2.0",
-    description="ComfyUI RunPod Control Dashboard, Official Workflow Model Picker, and Download Manager",
+    title="ComfyUI OneClick All In One 2.0",
+    description="ComfyUI OneClick All In One 2.0 by Prompt Alchemist",
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,

@@ -144,12 +144,9 @@ body {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   text-decoration: none;
   color: var(--text-primary);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  font-size: 15px;
   white-space: nowrap;
 }
 
@@ -157,22 +154,54 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 7px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-bright);
+  flex-shrink: 0;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  gap: 2px;
+}
+
+.brand-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brand-name {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.brand-version {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
   color: var(--accent-bright);
 }
 
-.brand-version {
+.brand-byline {
   font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.brand:hover .brand-byline {
+  color: var(--accent-bright);
 }
 
 .status-pill {
@@ -2496,8 +2525,7 @@ input[type="search"] {
     padding: 0 12px;
   }
 
-  .brand-name,
-  .brand-version {
+  .brand-text {
     display: none;
   }
 
