@@ -1935,6 +1935,10 @@ input[type="search"] {
   margin-top: 2px;
 }
 
+.key-controls-end {
+  justify-content: flex-end;
+}
+
 .key-remember {
   display: inline-flex;
   align-items: center;
