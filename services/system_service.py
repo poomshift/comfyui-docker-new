@@ -18,6 +18,7 @@ from services.config import (
     CUSTOM_NODES_DIR,
     MODEL_DIRECTORIES,
     MODELS_DIR,
+    OUTPUT_DIR,
     SETUP_STATE_FILE,
     WORKSPACE_DIR,
     resolve_safe_model_path,
@@ -307,6 +308,95 @@ def scan_installed_custom_nodes() -> List[Dict[str, Any]]:
 
     nodes.sort(key=lambda item: item["name"].lower())
     return nodes
+
+
+_IMAGE_OUTPUT_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"}
+_VIDEO_OUTPUT_EXTS = {".mp4", ".webm", ".mov", ".mkv"}
+_AUDIO_OUTPUT_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
+
+
+def resolve_safe_output_path(relative_path: str) -> Path:
+    """Return an absolute Path guaranteed to stay inside OUTPUT_DIR."""
+    cleaned = (relative_path or "").strip().replace("\\", "/").lstrip("/")
+    if not cleaned:
+        raise ValueError("Invalid output path")
+    base = OUTPUT_DIR.resolve()
+    target = (OUTPUT_DIR / cleaned).resolve()
+    if base == target or base not in target.parents:
+        raise ValueError("Path escapes ComfyUI output directory")
+    return target
+
+
+def scan_outputs() -> Dict[str, Any]:
+    """Scan /workspace/ComfyUI/output for generated images, videos, and audio files."""
+    from urllib.parse import quote
+
+    files_out: List[Dict[str, Any]] = []
+    counts = {"all": 0, "image": 0, "video": 0, "audio": 0, "other": 0}
+    total_bytes = 0
+
+    if OUTPUT_DIR.exists():
+        for root, dirs, files in os.walk(OUTPUT_DIR):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for filename in files:
+                if filename.startswith(".") or filename.endswith(".part"):
+                    continue
+                file_path = Path(root) / filename
+                try:
+                    stat = file_path.stat()
+                except OSError:
+                    continue
+                ext = file_path.suffix.lower()
+                if ext in _VIDEO_OUTPUT_EXTS:
+                    media_type = "video"
+                elif ext in _IMAGE_OUTPUT_EXTS:
+                    media_type = "image"
+                elif ext in _AUDIO_OUTPUT_EXTS:
+                    media_type = "audio"
+                else:
+                    media_type = "other"
+
+                rel_path = file_path.relative_to(OUTPUT_DIR).as_posix()
+                folder = file_path.parent.relative_to(OUTPUT_DIR).as_posix()
+                encoded_rel = quote(rel_path, safe="/")
+
+                files_out.append(
+                    {
+                        "name": filename,
+                        "relativePath": rel_path,
+                        "folder": "" if folder == "." else folder,
+                        "mediaType": media_type,
+                        "ext": ext.lstrip("."),
+                        "sizeBytes": stat.st_size,
+                        "modifiedTs": stat.st_mtime,
+                        "modifiedAt": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                        "viewUrl": f"/api/outputs/file/{encoded_rel}",
+                        "downloadUrl": f"/api/outputs/file/{encoded_rel}?download=1",
+                    }
+                )
+                counts["all"] += 1
+                counts[media_type] += 1
+                total_bytes += stat.st_size
+
+    files_out.sort(key=lambda item: item["modifiedTs"], reverse=True)
+    return {
+        "files": files_out,
+        "totalCount": len(files_out),
+        "totalBytes": total_bytes,
+        "counts": counts,
+    }
+
+
+def delete_output_files(relative_paths: List[str]) -> Dict[str, Any]:
+    deleted = []
+    freed_bytes = 0
+    for rel in relative_paths:
+        target = resolve_safe_output_path(rel)
+        if target.is_file():
+            freed_bytes += target.stat().st_size
+            target.unlink()
+            deleted.append(rel)
+    return {"deleted": deleted, "deletedCount": len(deleted), "freedBytes": freed_bytes}
 
 
 def save_user_workflow(filename: str, workflow: Dict[str, Any]) -> Dict[str, Any]:

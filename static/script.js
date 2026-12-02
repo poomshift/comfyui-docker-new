@@ -48,6 +48,15 @@ const state = {
   libraryModels: null,
   libraryNodes: [],
   librarySearch: "",
+  // Outputs Gallery
+  outputs: [],
+  outputsCounts: { all: 0, image: 0, video: 0, audio: 0, other: 0 },
+  outputsTotalBytes: 0,
+  outputsType: "all",
+  outputsSearch: "",
+  outputsSort: "newest",
+  outputsSelected: new Set(),
+  lightboxPath: null,
   // Logs
   logs: [],
   logLevel: "all",
@@ -181,6 +190,8 @@ function switchView(viewName) {
 
   if (viewName === "library") {
     loadLibrary();
+  } else if (viewName === "outputs") {
+    loadOutputs();
   } else if (viewName === "registry" && !state.registryLoaded) {
     loadRegistryNodes();
   } else if (viewName === "logs" && state.autoScroll) {
@@ -2649,6 +2660,345 @@ function renderLibraryNodes() {
     .join("");
 }
 
+/* ==================== OUTPUTS GALLERY ==================== */
+function formatOutputTime(isoString) {
+  if (!isoString) return "";
+  try {
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("th-TH", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+async function loadOutputs(silent = false) {
+  try {
+    const data = await apiFetch("/api/outputs");
+    state.outputs = data.files || [];
+    state.outputsCounts = data.counts || { all: 0, image: 0, video: 0, audio: 0, other: 0 };
+    state.outputsTotalBytes = data.totalBytes || 0;
+
+    // Prune selections that no longer exist
+    const validPaths = new Set(state.outputs.map((f) => f.relativePath));
+    for (const p of Array.from(state.outputsSelected)) {
+      if (!validPaths.has(p)) state.outputsSelected.delete(p);
+    }
+
+    const total = data.totalCount || 0;
+    const navBadge = $("nav-count-outputs");
+    if (navBadge) navBadge.textContent = String(total);
+
+    const summaryEl = $("outputs-summary");
+    if (summaryEl) {
+      summaryEl.textContent = `${total} ${total === 1 ? "file" : "files"} · ${formatBytes(state.outputsTotalBytes)}`;
+    }
+
+    const dlAllBtn = $("btn-outputs-download-all");
+    if (dlAllBtn) {
+      dlAllBtn.classList.toggle("is-disabled", total === 0);
+      dlAllBtn.style.pointerEvents = total === 0 ? "none" : "";
+      dlAllBtn.style.opacity = total === 0 ? "0.45" : "";
+    }
+
+    renderOutputTypePills();
+    renderOutputsGrid();
+    renderOutputsBatchBar();
+  } catch (err) {
+    if (!silent) toast(`โหลด Outputs Gallery ไม่สำเร็จ: ${err.message}`, "error");
+  }
+}
+
+function getFilteredOutputs() {
+  const q = state.outputsSearch.trim().toLowerCase();
+  const type = state.outputsType;
+
+  const list = state.outputs.filter((f) => {
+    if (type !== "all" && f.mediaType !== type) return false;
+    if (q) {
+      const hay = `${f.name} ${f.folder || ""} ${f.ext || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (state.outputsSort === "oldest") {
+    list.sort((a, b) => (a.modifiedTs || 0) - (b.modifiedTs || 0));
+  } else if (state.outputsSort === "size_desc") {
+    list.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+  } else if (state.outputsSort === "name") {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  } else {
+    list.sort((a, b) => (b.modifiedTs || 0) - (a.modifiedTs || 0));
+  }
+
+  return list;
+}
+
+function renderOutputTypePills() {
+  const wrap = $("outputs-type-pills");
+  if (!wrap) return;
+  const c = state.outputsCounts || {};
+  const pills = [
+    { id: "all", label: "All", count: c.all || 0 },
+    { id: "video", label: "Videos", count: c.video || 0 },
+    { id: "image", label: "Images", count: c.image || 0 },
+    { id: "audio", label: "Audio", count: c.audio || 0 },
+  ];
+  if ((c.other || 0) > 0) {
+    pills.push({ id: "other", label: "Other", count: c.other });
+  }
+
+  wrap.innerHTML = pills
+    .map(
+      (p) => `
+      <button type="button" class="cat-pill ${state.outputsType === p.id ? "active" : ""}" data-out-type="${p.id}">
+        ${escapeHtml(p.label)}
+        <span class="cat-count mono">${p.count}</span>
+      </button>
+    `
+    )
+    .join("");
+}
+
+function renderOutputsBatchBar() {
+  const bar = $("outputs-batch-bar");
+  const toggleBtn = $("btn-outputs-toggle-select-all");
+  const visible = getFilteredOutputs();
+
+  if (toggleBtn) {
+    const allVisibleSelected =
+      visible.length > 0 && visible.every((f) => state.outputsSelected.has(f.relativePath));
+    toggleBtn.textContent = allVisibleSelected ? "Unselect All" : "Select All";
+    toggleBtn.disabled = visible.length === 0;
+  }
+
+  if (!bar) return;
+  const count = state.outputsSelected.size;
+  bar.hidden = count === 0;
+  if (count === 0) return;
+
+  const byPath = new Map(state.outputs.map((f) => [f.relativePath, f]));
+  let totalBytes = 0;
+  for (const p of state.outputsSelected) {
+    totalBytes += byPath.get(p)?.sizeBytes || 0;
+  }
+
+  $("outputs-selected-count").textContent = `${count} selected`;
+  $("outputs-selected-size").textContent = formatBytes(totalBytes);
+}
+
+function renderOutputsGrid() {
+  const grid = $("outputs-grid");
+  if (!grid) return;
+  const list = getFilteredOutputs();
+
+  if (!list.length) {
+    const emptyMsg =
+      state.outputs.length === 0
+        ? `<strong>ยังไม่มีไฟล์ในโฟลเดอร์ Output</strong><span>เมื่อสร้างภาพ วิดีโอ หรือเสียงจาก ComfyUI ไฟล์จะปรากฏที่นี่อัตโนมัติ (กด Refresh เพื่ออัปเดต)</span>`
+        : `<strong>ไม่พบไฟล์ที่ตรงกับเงื่อนไขการกรอง</strong><span>ลองเปลี่ยนคำค้นหาหรือเลือกหมวดหมู่ All</span>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column: 1/-1;">${emptyMsg}</div>`;
+    return;
+  }
+
+  grid.innerHTML = list
+    .map((f) => {
+      const selected = state.outputsSelected.has(f.relativePath);
+      const badgeLabel = (f.ext || f.mediaType || "FILE").toUpperCase();
+      const badgeClass =
+        f.mediaType === "video" ? "is-video" : f.mediaType === "audio" ? "is-audio" : "";
+
+      let mediaHtml = "";
+      if (f.mediaType === "image") {
+        mediaHtml = `<img class="output-media" src="${escapeHtml(f.viewUrl)}" alt="${escapeHtml(f.name)}" loading="lazy" />`;
+      } else if (f.mediaType === "video") {
+        mediaHtml = `
+          <video class="output-media" src="${escapeHtml(f.viewUrl)}" preload="metadata" muted loop playsinline></video>
+          <span class="output-play-indicator" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4" /></svg>
+          </span>
+        `;
+      } else if (f.mediaType === "audio") {
+        mediaHtml = `
+          <div class="output-audio-tile">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+            <audio controls preload="none" src="${escapeHtml(f.viewUrl)}"></audio>
+          </div>
+        `;
+      } else {
+        mediaHtml = `
+          <div class="output-other-tile mono">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" /><polyline points="14 2 14 8 20 8" /></svg>
+            <span>.${escapeHtml(f.ext || "file")}</span>
+          </div>
+        `;
+      }
+
+      return `
+        <article class="output-card ${selected ? "is-selected" : ""}" data-out-path="${escapeHtml(f.relativePath)}">
+          <div class="output-media-wrap" data-out-open="${escapeHtml(f.relativePath)}" title="คลิกเพื่อดูขนาดเต็ม">
+            ${mediaHtml}
+            <span class="output-type-badge mono ${badgeClass}">${escapeHtml(badgeLabel)}</span>
+            <span class="output-size-badge mono">${formatBytes(f.sizeBytes)}</span>
+            <label class="output-check-label" title="เลือกไฟล์นี้">
+              <input type="checkbox" data-out-check="${escapeHtml(f.relativePath)}" ${selected ? "checked" : ""} />
+            </label>
+          </div>
+          <div class="output-card-foot">
+            <div class="output-card-info">
+              <div class="output-card-title mono" title="${escapeHtml(f.relativePath)}">${escapeHtml(f.name)}</div>
+              <div class="output-card-meta mono">
+                ${f.folder ? `<span>${escapeHtml(f.folder)}/</span><span>·</span>` : ""}
+                <span>${escapeHtml(formatOutputTime(f.modifiedAt))}</span>
+              </div>
+            </div>
+            <div class="output-card-actions">
+              <a href="${escapeHtml(f.downloadUrl)}" class="btn btn-surface sm" download="${escapeHtml(f.name)}">Download</a>
+              <button type="button" class="btn btn-danger-ghost sm" data-out-del="${escapeHtml(f.relativePath)}">Delete</button>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
+function openOutputLightbox(relativePath) {
+  const list = getFilteredOutputs();
+  const idx = list.findIndex((f) => f.relativePath === relativePath);
+  if (idx < 0) return;
+
+  const item = list[idx];
+  state.lightboxPath = item.relativePath;
+
+  $("lightbox-type-badge").textContent = (item.ext || item.mediaType || "FILE").toUpperCase();
+  $("lightbox-title").textContent = item.name;
+  $("lightbox-counter").textContent = `${idx + 1} / ${list.length}`;
+  $("lightbox-path").textContent = `output/${item.relativePath}`;
+  $("lightbox-meta").textContent = `${formatBytes(item.sizeBytes)} · ${formatOutputTime(item.modifiedAt)}`;
+
+  const dlLink = $("lightbox-download-link");
+  dlLink.href = item.downloadUrl;
+  dlLink.setAttribute("download", item.name);
+
+  const delBtn = $("btn-lightbox-delete");
+  delBtn.classList.remove("confirming");
+  delBtn.textContent = "Delete";
+  delBtn.disabled = false;
+
+  $("btn-lightbox-prev").disabled = list.length <= 1;
+  $("btn-lightbox-next").disabled = list.length <= 1;
+
+  const stage = $("lightbox-stage");
+  if (item.mediaType === "image") {
+    stage.innerHTML = `<img src="${escapeHtml(item.viewUrl)}" alt="${escapeHtml(item.name)}" />`;
+  } else if (item.mediaType === "video") {
+    stage.innerHTML = `<video src="${escapeHtml(item.viewUrl)}" controls autoplay loop playsinline></video>`;
+  } else if (item.mediaType === "audio") {
+    stage.innerHTML = `<audio src="${escapeHtml(item.viewUrl)}" controls autoplay></audio>`;
+  } else {
+    stage.innerHTML = `
+      <div class="empty-state">
+        <strong class="mono">${escapeHtml(item.name)}</strong>
+        <span>ไม่สามารถพรีวิวไฟล์นามสกุล .${escapeHtml(item.ext || "unknown")} บนเบราว์เซอร์ได้ กรุณากด Download</span>
+      </div>
+    `;
+  }
+
+  $("output-lightbox").hidden = false;
+}
+
+function closeOutputLightbox() {
+  const modal = $("output-lightbox");
+  if (!modal || modal.hidden) return;
+  const stage = $("lightbox-stage");
+  stage.querySelectorAll("video, audio").forEach((m) => {
+    try {
+      m.pause();
+      m.removeAttribute("src");
+      m.load();
+    } catch {
+      // ignore
+    }
+  });
+  stage.innerHTML = "";
+  state.lightboxPath = null;
+  modal.hidden = true;
+}
+
+function stepOutputLightbox(delta) {
+  if (!state.lightboxPath) return;
+  const list = getFilteredOutputs();
+  if (list.length <= 1) return;
+  const idx = list.findIndex((f) => f.relativePath === state.lightboxPath);
+  if (idx < 0) return;
+  const nextIdx = (idx + delta + list.length) % list.length;
+  openOutputLightbox(list[nextIdx].relativePath);
+}
+
+async function deleteOutputPaths(paths) {
+  if (!paths || !paths.length) return false;
+  const res = await apiFetch("/api/outputs", {
+    method: "DELETE",
+    body: JSON.stringify({ relative_paths: paths }),
+  });
+  for (const p of paths) state.outputsSelected.delete(p);
+  toast(
+    `ลบ ${res.deletedCount || paths.length} ไฟล์แล้ว (คืนพื้นที่ ${formatBytes(res.freedBytes || 0)})`,
+    "success"
+  );
+  await loadOutputs();
+  pollSystem();
+  return true;
+}
+
+async function downloadSelectedOutputsZip() {
+  const paths = Array.from(state.outputsSelected);
+  if (!paths.length) return;
+  const btn = $("btn-outputs-dl-selected");
+  btn.disabled = true;
+  const prevText = btn.textContent;
+  btn.textContent = "Preparing ZIP...";
+  try {
+    const resp = await fetch("/api/outputs/download-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ relative_paths: paths }),
+    });
+    if (!resp.ok) {
+      let detail = `Download failed (${resp.status})`;
+      try {
+        const err = await resp.json();
+        if (err?.detail) detail = err.detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `comfyui_selected_outputs_${paths.length}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`กำลังดาวน์โหลด ${paths.length} ไฟล์เป็น ZIP`, "success");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
+}
+
 /* ==================== REALTIME LOGS ==================== */
 function matchesLogFilter(entry) {
   if (state.logLevel !== "all" && entry.level !== state.logLevel) return false;
@@ -3386,6 +3736,181 @@ function bindEvents() {
     }
   });
 
+  // Outputs Gallery controls
+  $("btn-refresh-outputs").addEventListener("click", () => loadOutputs());
+  $("outputs-search").addEventListener("input", (e) => {
+    state.outputsSearch = e.target.value;
+    renderOutputsGrid();
+    renderOutputsBatchBar();
+  });
+  $("outputs-sort").addEventListener("change", (e) => {
+    state.outputsSort = e.target.value;
+    renderOutputsGrid();
+  });
+  $("outputs-type-pills").addEventListener("click", (e) => {
+    const pill = e.target.closest("[data-out-type]");
+    if (!pill) return;
+    state.outputsType = pill.dataset.outType;
+    renderOutputTypePills();
+    renderOutputsGrid();
+    renderOutputsBatchBar();
+  });
+  $("btn-outputs-toggle-select-all").addEventListener("click", () => {
+    const visible = getFilteredOutputs();
+    const allSelected = visible.length > 0 && visible.every((f) => state.outputsSelected.has(f.relativePath));
+    if (allSelected) {
+      for (const f of visible) state.outputsSelected.delete(f.relativePath);
+    } else {
+      for (const f of visible) state.outputsSelected.add(f.relativePath);
+    }
+    renderOutputsGrid();
+    renderOutputsBatchBar();
+  });
+  $("btn-outputs-clear-sel").addEventListener("click", () => {
+    state.outputsSelected.clear();
+    renderOutputsGrid();
+    renderOutputsBatchBar();
+  });
+  $("btn-outputs-dl-selected").addEventListener("click", downloadSelectedOutputsZip);
+  $("btn-outputs-del-selected").addEventListener("click", async () => {
+    const btn = $("btn-outputs-del-selected");
+    const paths = Array.from(state.outputsSelected);
+    if (!paths.length) return;
+    if (!btn.classList.contains("confirming")) {
+      btn.classList.add("confirming");
+      btn.textContent = `Confirm Delete (${paths.length})?`;
+      setTimeout(() => {
+        if (btn.isConnected) {
+          btn.classList.remove("confirming");
+          btn.textContent = "Delete Selected";
+        }
+      }, 3500);
+      return;
+    }
+    btn.classList.remove("confirming");
+    btn.textContent = "Delete Selected";
+    btn.disabled = true;
+    try {
+      await deleteOutputPaths(paths);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Outputs Grid: checkbox, lightbox open, single delete, hover-to-play video
+  $("outputs-grid").addEventListener("change", (e) => {
+    const cb = e.target.closest("[data-out-check]");
+    if (!cb) return;
+    const path = cb.dataset.outCheck;
+    if (cb.checked) state.outputsSelected.add(path);
+    else state.outputsSelected.delete(path);
+    cb.closest(".output-card")?.classList.toggle("is-selected", cb.checked);
+    renderOutputsBatchBar();
+  });
+  $("outputs-grid").addEventListener("click", async (e) => {
+    if (e.target.closest(".output-check-label") || e.target.closest("audio")) {
+      return;
+    }
+    const delBtn = e.target.closest("[data-out-del]");
+    if (delBtn) {
+      if (!delBtn.classList.contains("confirming")) {
+        delBtn.classList.add("confirming");
+        delBtn.textContent = "Confirm?";
+        setTimeout(() => {
+          if (delBtn.isConnected) {
+            delBtn.classList.remove("confirming");
+            delBtn.textContent = "Delete";
+          }
+        }, 3500);
+        return;
+      }
+      delBtn.disabled = true;
+      try {
+        await deleteOutputPaths([delBtn.dataset.outDel]);
+      } catch (err) {
+        toast(err.message, "error");
+        delBtn.disabled = false;
+      }
+      return;
+    }
+    const openEl = e.target.closest("[data-out-open]");
+    if (openEl) {
+      openOutputLightbox(openEl.dataset.outOpen);
+    }
+  });
+  $("outputs-grid").addEventListener("pointerover", (e) => {
+    const card = e.target.closest(".output-card");
+    if (!card || card.contains(e.relatedTarget)) return;
+    const vid = card.querySelector("video.output-media");
+    if (vid) {
+      card.classList.add("is-playing");
+      vid.play().catch(() => {});
+    }
+  });
+  $("outputs-grid").addEventListener("pointerout", (e) => {
+    const card = e.target.closest(".output-card");
+    if (!card || card.contains(e.relatedTarget)) return;
+    const vid = card.querySelector("video.output-media");
+    if (vid) {
+      card.classList.remove("is-playing");
+      vid.pause();
+    }
+  });
+
+  // Output Lightbox controls
+  $("btn-close-lightbox").addEventListener("click", closeOutputLightbox);
+  $("output-lightbox").addEventListener("click", (e) => {
+    if (e.target === $("output-lightbox")) closeOutputLightbox();
+  });
+  $("btn-lightbox-prev").addEventListener("click", () => stepOutputLightbox(-1));
+  $("btn-lightbox-next").addEventListener("click", () => stepOutputLightbox(1));
+  $("btn-lightbox-delete").addEventListener("click", async () => {
+    const btn = $("btn-lightbox-delete");
+    const targetPath = state.lightboxPath;
+    if (!targetPath) return;
+    if (!btn.classList.contains("confirming")) {
+      btn.classList.add("confirming");
+      btn.textContent = "Confirm?";
+      setTimeout(() => {
+        if (btn.isConnected && state.lightboxPath === targetPath) {
+          btn.classList.remove("confirming");
+          btn.textContent = "Delete";
+        }
+      }, 3500);
+      return;
+    }
+    const listBefore = getFilteredOutputs();
+    const curIdx = listBefore.findIndex((f) => f.relativePath === targetPath);
+    btn.disabled = true;
+    try {
+      await deleteOutputPaths([targetPath]);
+      const listAfter = getFilteredOutputs();
+      if (!listAfter.length) {
+        closeOutputLightbox();
+      } else {
+        const nextItem = listAfter[Math.min(curIdx, listAfter.length - 1)];
+        openOutputLightbox(nextItem.relativePath);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+      btn.disabled = false;
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if ($("output-lightbox").hidden) return;
+    if (e.key === "Escape") {
+      closeOutputLightbox();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepOutputLightbox(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepOutputLightbox(1);
+    }
+  });
+
   // Realtime Logs controls
   $("log-level-filters").addEventListener("click", (e) => {
     const btn = e.target.closest(".pill-btn");
@@ -3432,6 +3957,7 @@ function init() {
   pollSystem();
   loadTemplates();
   loadLibrary();
+  loadOutputs(true);
 
   setInterval(pollSystem, 8000);
 }

@@ -63,6 +63,12 @@
             <span class="nav-badge mono" id="nav-count-models">0</span>
           </button>
 
+          <button type="button" class="nav-item" data-view="outputs">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg>
+            <span>Outputs Gallery</span>
+            <span class="nav-badge mono" id="nav-count-outputs">0</span>
+          </button>
+
           <button type="button" class="nav-item" data-view="logs">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" x2="20" y1="19" y2="19" /></svg>
             <span>Realtime Logs</span>
@@ -637,7 +643,74 @@
             </div>
           </section>
 
-          <!-- ==================== VIEW 5: REALTIME LOGS ==================== -->
+          <!-- ==================== VIEW 5: OUTPUTS GALLERY ==================== -->
+          <section class="view" id="view-outputs">
+            <div class="view-header">
+              <div>
+                <h1 class="view-title">Outputs Gallery</h1>
+                <p class="view-subtitle">
+                  พรีวิวภาพ วิดีโอ และเสียงจาก <span class="mono">/workspace/ComfyUI/output</span> — เลือกโหลดเฉพาะไฟล์ที่ต้องการเป็น ZIP หรือลบเพื่อคืนพื้นที่ได้ทันที
+                </p>
+              </div>
+              <div class="view-header-actions">
+                <span class="mono muted outputs-summary" id="outputs-summary">0 files · 0 B</span>
+                <button type="button" class="btn btn-surface" id="btn-refresh-outputs">
+                  Refresh
+                </button>
+                <a href="/download/outputs" class="btn btn-primary" id="btn-outputs-download-all">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" x2="12" y1="15" y2="3" /></svg>
+                  <span>Download All (.zip)</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="filter-toolbar">
+              <div class="search-field">
+                <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+                <input
+                  type="search"
+                  id="outputs-search"
+                  placeholder="ค้นหาชื่อไฟล์หรือโฟลเดอร์ย่อย..."
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="toolbar-right">
+                <select id="outputs-sort" class="select-compact" aria-label="Sort outputs">
+                  <option value="newest">ล่าสุดก่อน (Newest)</option>
+                  <option value="oldest">เก่าสุดก่อน (Oldest)</option>
+                  <option value="size_desc">ขนาดใหญ่สุด (Largest)</option>
+                  <option value="name">ชื่อไฟล์ (A → Z)</option>
+                </select>
+                <button type="button" class="btn btn-surface sm" id="btn-outputs-toggle-select-all">
+                  Select All
+                </button>
+              </div>
+            </div>
+
+            <div class="category-pills" id="outputs-type-pills"></div>
+
+            <!-- Multi-select batch action bar -->
+            <div class="outputs-batch-bar" id="outputs-batch-bar" hidden>
+              <div class="outputs-batch-info">
+                <span class="tag-pill accent mono" id="outputs-selected-count">0 selected</span>
+                <span class="mono muted" id="outputs-selected-size">0 B</span>
+              </div>
+              <div class="outputs-batch-actions">
+                <button type="button" class="btn btn-ghost sm" id="btn-outputs-clear-sel">Clear</button>
+                <button type="button" class="btn btn-primary sm" id="btn-outputs-dl-selected">
+                  Download Selected (.zip)
+                </button>
+                <button type="button" class="btn btn-danger-ghost sm" id="btn-outputs-del-selected">
+                  Delete Selected
+                </button>
+              </div>
+            </div>
+
+            <div class="outputs-grid" id="outputs-grid"></div>
+          </section>
+
+          <!-- ==================== VIEW 6: REALTIME LOGS ==================== -->
           <section class="view view-logs" id="view-logs">
             <div class="view-header">
               <div>
@@ -913,6 +986,39 @@
               <button type="button" class="btn btn-primary" id="btn-cp-import-download" disabled>Import &amp; Download Models</button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== OUTPUT LIGHTBOX MODAL ==================== -->
+    <div class="modal-backdrop lightbox-backdrop" id="output-lightbox" hidden>
+      <div class="lightbox-card" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+        <div class="lightbox-head">
+          <div class="lightbox-title-wrap">
+            <span class="tag-pill accent mono" id="lightbox-type-badge">IMAGE</span>
+            <h2 class="lightbox-title mono" id="lightbox-title">output.png</h2>
+            <span class="lightbox-counter mono muted" id="lightbox-counter">1 / 1</span>
+          </div>
+          <div class="lightbox-head-actions">
+            <a href="#" class="btn btn-primary sm" id="lightbox-download-link" download>
+              Download
+            </a>
+            <button type="button" class="btn btn-danger-ghost sm" id="btn-lightbox-delete">
+              Delete
+            </button>
+            <button type="button" class="btn btn-ghost icon-only" id="btn-close-lightbox" aria-label="Close">✕</button>
+          </div>
+        </div>
+
+        <div class="lightbox-body">
+          <button type="button" class="lightbox-nav prev" id="btn-lightbox-prev" aria-label="Previous" title="Previous (←)">‹</button>
+          <div class="lightbox-stage" id="lightbox-stage"></div>
+          <button type="button" class="lightbox-nav next" id="btn-lightbox-next" aria-label="Next" title="Next (→)">›</button>
+        </div>
+
+        <div class="lightbox-foot mono muted">
+          <span id="lightbox-path"></span>
+          <span id="lightbox-meta"></span>
         </div>
       </div>
     </div>

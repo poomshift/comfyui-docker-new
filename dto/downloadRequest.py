@@ -44,3 +44,7 @@ class RegistryInstallRequest(BaseModel):
 class SaveWorkflowRequest(BaseModel):
     filename: str
     workflow: dict
+
+
+class OutputPathsRequest(BaseModel):
+    relative_paths: List[str] = Field(default_factory=list)

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, quote
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -20,6 +20,7 @@ from dto.downloadRequest import (
     DeleteModelRequest,
     EnqueueDownloadsRequest,
     InspectRequest,
+    OutputPathsRequest,
     RegistryInstallRequest,
     SaveWorkflowRequest,
     TemplateResolveRequest,
@@ -53,13 +54,16 @@ from services.log_service import log_service
 from services.registry_service import registry_service
 from services.system_service import (
     delete_installed_model,
+    delete_output_files,
     get_disk_stats,
     get_env_status,
     get_gpu_stats,
     get_realtime_telemetry,
+    resolve_safe_output_path,
     save_user_workflow,
     scan_installed_custom_nodes,
     scan_installed_models,
+    scan_outputs,
 )
 from services.template_catalog import template_catalog
 from services.ws_hub import ws_hub
@@ -547,6 +551,76 @@ async def api_registry_uninstall(folder_name: str):
 @app.get("/api/logs")
 async def api_logs(limit: int = Query(default=500, ge=1, le=1500)):
     return {"logs": log_service.get_recent(limit)}
+
+
+@app.get("/api/outputs")
+async def api_outputs_list():
+    return await asyncio.to_thread(scan_outputs)
+
+
+@app.get("/api/outputs/file/{file_path:path}")
+async def api_outputs_file(file_path: str, download: int = Query(default=0)):
+    try:
+        target = resolve_safe_output_path(file_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Output file not found")
+    if download:
+        return FileResponse(path=str(target), filename=target.name)
+    return FileResponse(path=str(target))
+
+
+@app.delete("/api/outputs")
+async def api_outputs_delete(body: OutputPathsRequest):
+    if not body.relative_paths:
+        raise HTTPException(status_code=400, detail="No output files specified")
+    try:
+        result = await asyncio.to_thread(delete_output_files, body.relative_paths)
+        log_service.append_log(f"Deleted {result['deletedCount']} output file(s)", prefix="Outputs")
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/outputs/download-zip")
+async def api_outputs_download_selected_zip(body: OutputPathsRequest):
+    if not body.relative_paths:
+        raise HTTPException(status_code=400, detail="Select at least one output file")
+    resolved_files = []
+    for rel in body.relative_paths:
+        try:
+            target = resolve_safe_output_path(rel)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if target.is_file():
+            resolved_files.append((target, target.relative_to(OUTPUT_DIR).as_posix()))
+    if not resolved_files:
+        raise HTTPException(status_code=404, detail="Selected output files not found")
+
+    def _stream_selected() -> Iterator[bytes]:
+        tmp = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for file_path, arcname in resolved_files:
+                zf.write(str(file_path), arcname)
+        tmp.seek(0)
+        try:
+            while True:
+                chunk = tmp.read(1024 * 512)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            tmp.close()
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return StreamingResponse(
+        _stream_selected(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=comfyui_selected_outputs_{timestamp}.zip"
+        },
+    )
 
 
 @app.get("/download/outputs")
