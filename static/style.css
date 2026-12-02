@@ -768,7 +768,7 @@ body {
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: clamp(136px, 16vw, 210px);
+  height: clamp(200px, 22vw, 310px);
   line-height: 0;
 }
 
