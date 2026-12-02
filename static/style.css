@@ -748,14 +748,14 @@ body {
   }
 }
 
-/* ==================== PROMO BANNER (ads2.jpg — full 1740:368 aspect) ==================== */
+/* ==================== PROMO BANNER (ads2.jpg — compact full-frame strip) ==================== */
 .promo-strip {
   position: relative;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  background: #0a1019;
+  background: #040912;
   transition: border-color 0.2s ease, transform 0.2s ease;
 }
 
@@ -764,16 +764,18 @@ body {
 }
 
 .promo-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
-  aspect-ratio: 1024 / 309;
+  height: clamp(136px, 16vw, 210px);
   line-height: 0;
 }
 
 .promo-link img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
