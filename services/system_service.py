@@ -309,6 +309,32 @@ def scan_installed_custom_nodes() -> List[Dict[str, Any]]:
     return nodes
 
 
+def save_user_workflow(filename: str, workflow: Dict[str, Any]) -> Dict[str, Any]:
+    """Save a user workflow JSON safely into ComfyUI/user/default/workflows/."""
+    import json
+
+    raw_name = Path((filename or "my_workflow").replace("\\", "/")).name
+    stem = re.sub(r"[^a-zA-Z0-9._\-\u0E00-\u0E7F ]+", "_", raw_name).strip(" ._")
+    if not stem:
+        stem = "my_workflow"
+    if not stem.lower().endswith(".json"):
+        stem = f"{stem}.json"
+
+    workflows_dir = COMFYUI_DIR / "user" / "default" / "workflows"
+    workflows_dir.mkdir(parents=True, exist_ok=True)
+    target = (workflows_dir / stem).resolve()
+    base = workflows_dir.resolve()
+    if base not in target.parents:
+        raise ValueError("Invalid workflow filename")
+
+    encoded = json.dumps(workflow, ensure_ascii=False, indent=2)
+    if len(encoded.encode("utf-8")) > 10 * 1024 * 1024:
+        raise ValueError("Workflow JSON exceeds 10 MB limit")
+
+    target.write_text(encoded, encoding="utf-8")
+    return {"filename": stem, "path": str(target)}
+
+
 def get_env_status() -> Dict[str, Any]:
     return {
         "isRunpod": "RUNPOD_POD_ID" in os.environ,

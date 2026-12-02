@@ -21,6 +21,7 @@ from dto.downloadRequest import (
     EnqueueDownloadsRequest,
     InspectRequest,
     RegistryInstallRequest,
+    SaveWorkflowRequest,
     TemplateResolveRequest,
 )
 from services.auth_service import (
@@ -56,6 +57,7 @@ from services.system_service import (
     get_env_status,
     get_gpu_stats,
     get_realtime_telemetry,
+    save_user_workflow,
     scan_installed_custom_nodes,
     scan_installed_models,
 )
@@ -380,6 +382,18 @@ async def api_templates(refresh: bool = Query(default=False)):
 @app.post("/api/templates/resolve")
 async def api_templates_resolve(body: TemplateResolveRequest):
     return await template_catalog.resolve_templates(body.names)
+
+
+@app.post("/api/workflows/save")
+async def api_workflows_save(body: SaveWorkflowRequest):
+    try:
+        result = await asyncio.to_thread(save_user_workflow, body.filename, body.workflow)
+        log_service.append_log(f"Saved workflow to ComfyUI: {result['filename']}", prefix="Template")
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 # -------------------- Civitai & Hugging Face Inspectors --------------------

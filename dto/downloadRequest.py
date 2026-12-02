@@ -39,3 +39,8 @@ class RegistryInstallRequest(BaseModel):
     repository: Optional[str] = None
     name: Optional[str] = None
     force: bool = False
+
+
+class SaveWorkflowRequest(BaseModel):
+    filename: str
+    workflow: dict

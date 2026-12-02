@@ -790,53 +790,138 @@
       </div>
     </div>
 
-    <!-- ==================== CREATE / EDIT CUSTOM MODEL PACK MODAL ==================== -->
+    <!-- ==================== CREATE / IMPORT MY TEMPLATE MODAL ==================== -->
     <div class="modal-backdrop" id="custom-pack-modal" hidden>
       <div class="modal-card custom-pack-modal-card" role="dialog" aria-modal="true" aria-labelledby="custom-pack-modal-title">
         <div class="modal-head">
           <div>
-            <div class="modal-eyebrow mono">CUSTOM MODEL PACK · SAVED IN BROWSER</div>
-            <h2 class="modal-title" id="custom-pack-modal-title">สร้างชุดโมเดลของตัวเอง</h2>
+            <div class="modal-eyebrow mono">MY TEMPLATE · PORTABLE JSON</div>
+            <h2 class="modal-title" id="custom-pack-modal-title">Create / Import My Template</h2>
           </div>
           <button type="button" class="btn btn-ghost icon-only" id="btn-close-custom-pack-modal" aria-label="Close">✕</button>
         </div>
+
+        <!-- Mode Tabs: Create vs Import -->
+        <div class="cp-modal-tabs" id="cp-modal-tabs">
+          <button type="button" class="cp-tab active" data-cp-tab="create">Create / Edit</button>
+          <button type="button" class="cp-tab" data-cp-tab="import">Import .json</button>
+        </div>
+
+        <!-- TAB 1: CREATE / EDIT -->
         <form id="custom-pack-form" class="custom-pack-form">
           <div class="modal-body">
             <div class="custom-pack-meta-grid">
               <div class="field-group">
-                <label for="cp-title">ชื่อชุดโมเดล <span class="accent">*</span></label>
-                <input type="text" id="cp-title" placeholder="เช่น My Flux Dev Set, Wan 2.2 งานลูกค้า" required autocomplete="off" />
+                <label for="cp-title">ชื่อ Template <span class="accent">*</span></label>
+                <input type="text" id="cp-title" placeholder="เช่น My Flux Studio, Wan 2.2 งานลูกค้า" required autocomplete="off" />
               </div>
               <div class="field-group">
                 <label for="cp-desc">คำอธิบายสั้นๆ <span class="label-note">(ไม่บังคับ)</span></label>
-                <input type="text" id="cp-desc" placeholder="เช่น Checkpoint + VAE + Text Encoder ประจำ" autocomplete="off" />
+                <input type="text" id="cp-desc" placeholder="เช่น โมเดลหลัก + LoRA ประจำ" autocomplete="off" />
               </div>
             </div>
 
-            <div class="cp-rows-header">
-              <strong>ลิงก์โมเดลจาก Hugging Face</strong>
-              <button type="button" class="btn btn-surface sm" id="btn-cp-add-row">+ เพิ่มลิงก์</button>
+            <!-- Optional Workflow JSON attachment -->
+            <div class="cp-section-box">
+              <div class="cp-section-head">
+                <div>
+                  <strong>ComfyUI Workflow (.json)</strong>
+                  <span class="muted"> · ไม่บังคับ (จะบันทึกเข้า ComfyUI ให้อัตโนมัติตอน Import)</span>
+                </div>
+                <label class="btn btn-surface sm cp-import-label">
+                  เลือกไฟล์ Workflow
+                  <input type="file" id="cp-workflow-file" accept=".json,application/json" hidden />
+                </label>
+              </div>
+              <div class="cp-workflow-attached" id="cp-workflow-attached" hidden>
+                <span class="tag-pill emerald mono" id="cp-workflow-filename">workflow.json</span>
+                <button type="button" class="btn btn-surface sm" id="btn-cp-extract-wf-models" hidden>ดึงลิงก์โมเดลจาก Workflow</button>
+                <button type="button" class="btn btn-ghost sm" id="btn-cp-remove-wf">เอาออก</button>
+              </div>
             </div>
 
+            <!-- Model Links (Hugging Face / Civitai) -->
+            <div class="cp-rows-header">
+              <strong>ลิงก์โมเดล (Hugging Face หรือ Civitai)</strong>
+              <button type="button" class="btn btn-surface sm" id="btn-cp-add-row">+ เพิ่มลิงก์</button>
+            </div>
             <div class="cp-rows-list" id="cp-rows-list"></div>
+
+            <!-- Optional API Keys to include in exported JSON -->
+            <div class="cp-section-box cp-keys-box">
+              <div class="cp-section-head">
+                <strong>แนบ API Key ในไฟล์ .json (ไม่บังคับ)</strong>
+                <span class="cp-warn-note">⚠️ อย่าแชร์ไฟล์ให้คนอื่นหากติ๊กแนบคีย์</span>
+              </div>
+              <div class="cp-keys-grid">
+                <div class="cp-key-option">
+                  <label class="key-remember">
+                    <input type="checkbox" id="cp-include-civitai" />
+                    <span>แนบ Civitai API Key</span>
+                  </label>
+                  <input type="password" id="cp-civitai-key" class="input-compact" placeholder="ใส่หรือดึงจากช่อง Civitai อัตโนมัติ" autocomplete="off" />
+                </div>
+                <div class="cp-key-option">
+                  <label class="key-remember">
+                    <input type="checkbox" id="cp-include-hf" />
+                    <span>แนบ Hugging Face Token</span>
+                  </label>
+                  <input type="password" id="cp-hf-token" class="input-compact" placeholder="ไม่บังคับ (สำหรับ gated model)" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+
             <div class="inline-feedback error" id="cp-error" hidden></div>
           </div>
 
           <div class="modal-foot">
             <div class="modal-foot-left">
-              <button type="button" class="btn btn-danger-ghost sm" id="btn-cp-delete" hidden>Delete Pack</button>
-              <button type="button" class="btn btn-ghost sm" id="btn-cp-export" title="ส่งออกเป็นไฟล์ JSON ไว้สำรอง/ย้ายเครื่อง">Export JSON</button>
-              <label class="btn btn-ghost sm cp-import-label" title="นำเข้าจากไฟล์ JSON">
-                Import JSON
-                <input type="file" id="cp-import-file" accept=".json,application/json" hidden />
-              </label>
+              <button type="button" class="btn btn-danger-ghost sm" id="btn-cp-delete" hidden>Delete</button>
             </div>
             <div class="modal-foot-right">
               <button type="button" class="btn btn-ghost" id="btn-cp-cancel">ยกเลิก</button>
-              <button type="submit" class="btn btn-primary" id="btn-cp-save">บันทึกชุดโมเดล</button>
+              <button type="button" class="btn btn-surface" id="btn-cp-save-only">Save เฉยๆ</button>
+              <button type="submit" class="btn btn-primary" id="btn-cp-save-download">Save &amp; Download .json</button>
             </div>
           </div>
         </form>
+
+        <!-- TAB 2: IMPORT JSON -->
+        <div id="custom-pack-import-panel" class="custom-pack-form" hidden>
+          <div class="modal-body">
+            <div class="cp-dropzone" id="cp-dropzone" role="button" tabindex="0">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" x2="12" y1="3" y2="15" /></svg>
+              <strong>ลากไฟล์ Template `.json` มาวาง หรือคลิกเพื่อเลือกไฟล์</strong>
+              <span class="muted">รองรับไฟล์ My Template `.json` (นำเข้า Civitai Key + Workflow + โมเดล) หรือไฟล์ ComfyUI Workflow `.json`</span>
+              <input type="file" id="cp-import-file" accept=".json,application/json" hidden />
+            </div>
+
+            <div class="inline-feedback error" id="cp-import-error" hidden></div>
+
+            <!-- Parsed Import Preview -->
+            <div class="cp-import-preview" id="cp-import-preview" hidden>
+              <div class="cp-import-head">
+                <div>
+                  <h3 class="preview-title" id="cp-imp-title"></h3>
+                  <div class="muted" id="cp-imp-desc" style="font-size:12.5px; margin-top:2px;"></div>
+                </div>
+                <span class="tag-pill accent mono" id="cp-imp-count">0 models</span>
+              </div>
+
+              <div class="cp-import-badges" id="cp-imp-badges"></div>
+              <div class="file-rows warn-files-box" id="cp-imp-files"></div>
+            </div>
+          </div>
+
+          <div class="modal-foot">
+            <div class="modal-foot-left"></div>
+            <div class="modal-foot-right">
+              <button type="button" class="btn btn-ghost" id="btn-cp-import-cancel">ยกเลิก</button>
+              <button type="button" class="btn btn-surface" id="btn-cp-import-only" disabled>Import การ์ดไว้ก่อน</button>
+              <button type="button" class="btn btn-primary" id="btn-cp-import-download" disabled>Import &amp; Download Models</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 

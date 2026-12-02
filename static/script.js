@@ -12,6 +12,8 @@ const state = {
   templates: [],
   customPacks: [],
   editingPackId: null,
+  editingWorkflow: null,
+  pendingImportPack: null,
   categories: [],
   activeCategory: "all",
   searchQuery: "",
@@ -541,6 +543,115 @@ function customPackToTemplateObj(pack) {
   };
 }
 
+function detectModelSourceFromUrl(rawUrl) {
+  try {
+    const host = (new URL(rawUrl).hostname || "").toLowerCase();
+    if (host.includes("civitai.com")) return "civitai";
+    if (host === "huggingface.co" || host === "hf.co") return "huggingface";
+  } catch {}
+  return "huggingface";
+}
+
+function extractModelsFromComfyWorkflow(wfData) {
+  if (!wfData || typeof wfData !== "object") return [];
+  const nodes = [];
+  if (Array.isArray(wfData.nodes)) nodes.push(...wfData.nodes);
+  if (Array.isArray(wfData.definitions?.subgraphs)) {
+    for (const sg of wfData.definitions.subgraphs) {
+      if (Array.isArray(sg?.nodes)) nodes.push(...sg.nodes);
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const node of nodes) {
+    const models = node?.properties?.models;
+    if (!Array.isArray(models)) continue;
+    for (const m of models) {
+      const rawUrl = (m?.url || "").trim();
+      if (!rawUrl || !rawUrl.startsWith("http")) continue;
+      const url = normalizeHfUrlClient(rawUrl);
+      const name = (m?.name || extractFilenameFromUrl(url) || "").split(/[\\/]/).pop();
+      if (!name) continue;
+      const rawDir = (m?.directory || m?.folder || "").replace(/^models\//, "").trim();
+      const directory = rawDir || suggestModelDirectoryClient(url + "/" + name, "checkpoints");
+      const key = `${directory}/${name.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, url, directory, source: detectModelSourceFromUrl(url) });
+    }
+  }
+  return out;
+}
+
+function downloadPackAsJsonFile(pack, includeKeysOverride = null) {
+  const payload = {
+    schema: "comfyui-oneclick-template/v1",
+    title: pack.title,
+    description: pack.description || "",
+    exportedAt: new Date().toISOString(),
+    files: (pack.files || []).map((f) => ({
+      name: f.name,
+      url: f.url,
+      directory: f.directory,
+      source: f.source || detectModelSourceFromUrl(f.url),
+    })),
+  };
+
+  if (pack.workflow && pack.workflow.data) {
+    payload.workflow = {
+      filename: pack.workflow.filename || `${pack.title}.json`,
+      data: pack.workflow.data,
+    };
+  }
+
+  const keysObj = includeKeysOverride || pack.keys || null;
+  if (keysObj && (keysObj.civitaiApiKey || keysObj.hfToken)) {
+    payload.keys = {};
+    if (keysObj.civitaiApiKey) payload.keys.civitaiApiKey = keysObj.civitaiApiKey;
+    if (keysObj.hfToken) payload.keys.hfToken = keysObj.hfToken;
+  }
+
+  const slug =
+    String(pack.title || "my_template")
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0E00-\u0E7F_-]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "my_template";
+
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${slug}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function switchCustomPackModalTab(tabName) {
+  document.querySelectorAll("[data-cp-tab]").forEach((t) => {
+    t.classList.toggle("active", t.dataset.cpTab === tabName);
+  });
+  $("custom-pack-form").hidden = tabName !== "create";
+  $("custom-pack-import-panel").hidden = tabName !== "import";
+}
+
+function updateEditingWorkflowUI() {
+  const box = $("cp-workflow-attached");
+  const wf = state.editingWorkflow;
+  if (!wf || !wf.data) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  $("cp-workflow-filename").textContent = wf.filename || "workflow.json";
+  const detected = extractModelsFromComfyWorkflow(wf.data);
+  const extractBtn = $("btn-cp-extract-wf-models");
+  if (detected.length > 0) {
+    extractBtn.hidden = false;
+    extractBtn.textContent = `ดึง ${detected.length} ลิงก์โมเดลจาก Workflow`;
+  } else {
+    extractBtn.hidden = true;
+  }
+}
+
 function createCustomPackRowEl(url = "", directory = "checkpoints") {
   const row = document.createElement("div");
   row.className = "cp-row";
@@ -553,7 +664,7 @@ function createCustomPackRowEl(url = "", directory = "checkpoints") {
     .join("");
 
   row.innerHTML = `
-    <input type="url" class="cp-url-input" value="${escapeHtml(url)}" placeholder="https://huggingface.co/org/repo/resolve/main/model.safetensors" required />
+    <input type="url" class="cp-url-input" value="${escapeHtml(url)}" placeholder="ลิงก์ Hugging Face หรือ Civitai Download URL..." />
     <select class="cp-dir-select" aria-label="Destination folder">${optionsHtml}</select>
     <button type="button" class="cp-row-remove" title="ลบแถวนี้">✕</button>
   `;
@@ -583,18 +694,36 @@ function createCustomPackRowEl(url = "", directory = "checkpoints") {
   return row;
 }
 
-function openCustomPackModal(packId = null) {
+function openCustomPackModal(packId = null, initialTab = "create") {
   const existing = packId ? state.customPacks.find((p) => p.id === packId) : null;
   state.editingPackId = existing ? existing.id : null;
+  state.editingWorkflow = existing?.workflow ? { ...existing.workflow } : null;
+  state.pendingImportPack = null;
 
   $("custom-pack-modal-title").textContent = existing
-    ? "แก้ไขชุดโมเดลของตัวเอง"
-    : "สร้างชุดโมเดลของตัวเอง";
+    ? "Edit My Template"
+    : "Create / Import My Template";
+  $("cp-modal-tabs").hidden = Boolean(existing);
+  switchCustomPackModalTab(existing ? "create" : initialTab);
+
   $("cp-title").value = existing ? existing.title : "";
   $("cp-desc").value = existing ? existing.description || "" : "";
   $("cp-error").hidden = true;
+  $("cp-import-error").hidden = true;
+  $("cp-import-preview").hidden = true;
+  $("btn-cp-import-only").disabled = true;
+  $("btn-cp-import-download").disabled = true;
   $("btn-cp-delete").hidden = !existing;
-  $("btn-cp-save").textContent = existing ? "บันทึกการแก้ไข" : "บันทึกชุดโมเดล";
+
+  // Keys defaults (opt-in)
+  const existingCiv = existing?.keys?.civitaiApiKey || "";
+  const existingHf = existing?.keys?.hfToken || "";
+  $("cp-include-civitai").checked = Boolean(existingCiv);
+  $("cp-civitai-key").value = existingCiv || ($("civitai-key")?.value.trim() || "");
+  $("cp-include-hf").checked = Boolean(existingHf);
+  $("cp-hf-token").value = existingHf || ($("hf-token")?.value.trim() || "");
+
+  updateEditingWorkflowUI();
 
   const rowsWrap = $("cp-rows-list");
   rowsWrap.innerHTML = "";
@@ -607,18 +736,36 @@ function openCustomPackModal(packId = null) {
   }
 
   $("custom-pack-modal").hidden = false;
-  setTimeout(() => $("cp-title").focus(), 40);
+  if (initialTab === "create") {
+    setTimeout(() => $("cp-title").focus(), 40);
+  }
 }
 
-function handleSaveCustomPack(e) {
-  e.preventDefault();
+async function persistWorkflowToComfyUI(pack) {
+  if (!pack?.workflow?.data) return false;
+  try {
+    await apiFetch("/api/workflows/save", {
+      method: "POST",
+      body: JSON.stringify({
+        filename: pack.workflow.filename || `${pack.title}.json`,
+        workflow: pack.workflow.data,
+      }),
+    });
+    return true;
+  } catch (err) {
+    console.warn("Could not save workflow to ComfyUI:", err);
+    return false;
+  }
+}
+
+async function saveCustomPack({ downloadJson = true } = {}) {
   const title = $("cp-title").value.trim();
   const description = $("cp-desc").value.trim();
   const errEl = $("cp-error");
   errEl.hidden = true;
 
   if (!title) {
-    errEl.textContent = "กรุณาตั้งชื่อชุดโมเดลครับ";
+    errEl.textContent = "กรุณาตั้งชื่อ Template ครับ";
     errEl.hidden = false;
     return;
   }
@@ -642,14 +789,20 @@ function handleSaveCustomPack(e) {
     }
 
     const host = (parsed.hostname || "").toLowerCase();
-    if (host !== "huggingface.co" && host !== "hf.co") {
-      errEl.textContent = `กรุณาใส่ลิงก์จาก huggingface.co หรือ hf.co เท่านั้น (${rawUrl})`;
+    const isHf = host === "huggingface.co" || host === "hf.co";
+    const isCivitai = host.includes("civitai.com");
+    if (!isHf && !isCivitai) {
+      errEl.textContent = `รองรับลิงก์จาก huggingface.co หรือ civitai.com (${rawUrl})`;
       errEl.hidden = false;
       return;
     }
 
-    const normalizedUrl = normalizeHfUrlClient(rawUrl);
-    const filename = extractFilenameFromUrl(normalizedUrl);
+    const normalizedUrl = isHf ? normalizeHfUrlClient(rawUrl) : rawUrl;
+    let filename = extractFilenameFromUrl(normalizedUrl);
+    if (isCivitai && (!filename || !filename.includes("."))) {
+      const m = rawUrl.match(/\/models\/(\d+)/);
+      filename = m ? `civitai_${m[1]}.safetensors` : `civitai_model.safetensors`;
+    }
     if (!filename || !filename.includes(".")) {
       errEl.textContent = `ลิงก์ต้องชี้ไปที่ไฟล์โมเดลโดยตรง เช่น .../resolve/main/model.safetensors (${rawUrl})`;
       errEl.hidden = false;
@@ -664,47 +817,274 @@ function handleSaveCustomPack(e) {
       name: filename,
       url: normalizedUrl,
       directory: dir,
+      source: isCivitai ? "civitai" : "huggingface",
     });
   }
 
-  if (!files.length) {
-    errEl.textContent = "กรุณาเพิ่มลิงก์โมเดลจาก Hugging Face อย่างน้อย 1 ไฟล์ครับ";
+  if (!files.length && !state.editingWorkflow?.data) {
+    errEl.textContent = "กรุณาเพิ่มลิงก์โมเดลอย่างน้อย 1 ไฟล์ หรือแนบไฟล์ Workflow (.json) ครับ";
     errEl.hidden = false;
     return;
   }
 
+  const keys = {};
+  if ($("cp-include-civitai").checked && $("cp-civitai-key").value.trim()) {
+    keys.civitaiApiKey = $("cp-civitai-key").value.trim();
+  }
+  if ($("cp-include-hf").checked && $("cp-hf-token").value.trim()) {
+    keys.hfToken = $("cp-hf-token").value.trim();
+  }
+
   const now = new Date().toISOString().slice(0, 10);
+  let savedPack;
+
+  // Note: avoid storing plaintext API keys in browser localStorage unless user opted in;
+  // keys are exported into the user's downloaded .json file and applied to session inputs.
+  const browserPackPayload = {
+    title,
+    description,
+    files,
+    workflow: state.editingWorkflow?.data ? { ...state.editingWorkflow } : null,
+    updatedAt: now,
+  };
+
   if (state.editingPackId) {
     const idx = state.customPacks.findIndex((p) => p.id === state.editingPackId);
     if (idx >= 0) {
-      state.customPacks[idx] = {
-        ...state.customPacks[idx],
-        title,
-        description,
-        files,
-        updatedAt: now,
-      };
+      savedPack = { ...state.customPacks[idx], ...browserPackPayload };
+      state.customPacks[idx] = savedPack;
     }
-    toast(`อัปเดตชุดโมเดล "${title}" แล้ว (${files.length} ไฟล์)`, "success");
   } else {
     const id = `pack_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    state.customPacks.unshift({
-      id,
-      title,
-      description,
-      files,
-      createdAt: now,
-      updatedAt: now,
-    });
-    toast(`สร้างชุดโมเดล "${title}" แล้ว (${files.length} ไฟล์) — บันทึกในเบราว์เซอร์เรียบร้อย`, "success");
+    savedPack = { id, createdAt: now, ...browserPackPayload };
+    state.customPacks.unshift(savedPack);
   }
 
   saveCustomPacksToStorage();
+  const wfSaved = await persistWorkflowToComfyUI(savedPack);
+
+  if (downloadJson) {
+    downloadPackAsJsonFile(savedPack, keys);
+    toast(
+      `บันทึก "${title}" และดาวน์โหลดไฟล์ .json ลงเครื่องแล้ว${wfSaved ? " (+ บันทึก Workflow เข้า ComfyUI)" : ""}`,
+      "success"
+    );
+  } else {
+    toast(`บันทึก "${title}" แล้ว (${files.length} ไฟล์)`, "success");
+  }
+
   $("custom-pack-modal").hidden = true;
   renderCategories();
   renderTemplateGrid();
   if (state.selectedTemplates.size > 0) {
     updateSelectionDock();
+  }
+}
+
+function parseImportedJsonPayload(rawObj, fallbackFilename = "imported_template") {
+  // Case 1: Array of legacy packs -> take first valid pack
+  if (Array.isArray(rawObj)) {
+    const first = rawObj.find((item) => item && item.title && Array.isArray(item.files));
+    if (!first) throw new Error("ไม่พบ Template ที่ถูกต้องในไฟล์ JSON");
+    return parseImportedJsonPayload(first, fallbackFilename);
+  }
+
+  if (!rawObj || typeof rawObj !== "object") {
+    throw new Error("โครงสร้างไฟล์ JSON ไม่ถูกต้อง");
+  }
+
+  // Case 2: Raw ComfyUI Workflow JSON (has `nodes` array, no `files` array)
+  if (Array.isArray(rawObj.nodes) && !Array.isArray(rawObj.files)) {
+    const extracted = extractModelsFromComfyWorkflow(rawObj);
+    const stem = fallbackFilename.replace(/\.json$/i, "");
+    return {
+      title: stem.replace(/[_-]+/g, " ").trim() || "Imported Workflow",
+      description: `นำเข้าจากไฟล์ ComfyUI Workflow (${extracted.length} โมเดล)`,
+      files: extracted,
+      workflow: { filename: fallbackFilename.endsWith(".json") ? fallbackFilename : `${fallbackFilename}.json`, data: rawObj },
+      keys: {},
+    };
+  }
+
+  // Case 3: Our portable My Template JSON
+  const rawFiles = Array.isArray(rawObj.files) ? rawObj.files : [];
+  const cleanFiles = rawFiles
+    .filter((f) => f && f.url)
+    .map((f) => {
+      const source = f.source || detectModelSourceFromUrl(f.url);
+      const url = source === "huggingface" ? normalizeHfUrlClient(f.url) : String(f.url).trim();
+      const name = (f.name || extractFilenameFromUrl(url) || "").trim();
+      const directory = (f.directory || suggestModelDirectoryClient(url + "/" + name, "checkpoints")).replace(/^models\//, "");
+      return { name, url, directory, source };
+    })
+    .filter((f) => f.name && f.url);
+
+  const wf = rawObj.workflow && rawObj.workflow.data ? rawObj.workflow : null;
+  if (!cleanFiles.length && !wf) {
+    throw new Error("ไฟล์ JSON นี้ไม่มีรายการโมเดลหรือ Workflow");
+  }
+
+  const keys = {};
+  if (rawObj.keys?.civitaiApiKey) keys.civitaiApiKey = String(rawObj.keys.civitaiApiKey).trim();
+  if (rawObj.keys?.hfToken) keys.hfToken = String(rawObj.keys.hfToken).trim();
+
+  return {
+    title: String(rawObj.title || fallbackFilename.replace(/\.json$/i, "")).trim(),
+    description: String(rawObj.description || "").trim(),
+    files: cleanFiles,
+    workflow: wf,
+    keys,
+  };
+}
+
+async function handleImportFileSelected(file) {
+  const errEl = $("cp-import-error");
+  const preview = $("cp-import-preview");
+  errEl.hidden = true;
+  preview.hidden = true;
+  state.pendingImportPack = null;
+  $("btn-cp-import-only").disabled = true;
+  $("btn-cp-import-download").disabled = true;
+
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const raw = JSON.parse(text);
+    const parsed = parseImportedJsonPayload(raw, file.name);
+    state.pendingImportPack = parsed;
+
+    $("cp-imp-title").textContent = parsed.title;
+    $("cp-imp-desc").textContent = parsed.description || "Portable My Template (.json)";
+    $("cp-imp-count").textContent = `${parsed.files.length} model${parsed.files.length > 1 ? "s" : ""}`;
+
+    const badges = [];
+    if (parsed.workflow?.data) {
+      badges.push(`<span class="tag-pill emerald">Workflow: ${escapeHtml(parsed.workflow.filename || "workflow.json")}</span>`);
+    }
+    if (parsed.keys?.civitaiApiKey) {
+      badges.push(`<span class="tag-pill accent">Civitai API Key ✓</span>`);
+    }
+    if (parsed.keys?.hfToken) {
+      badges.push(`<span class="tag-pill cyan">HF Token ✓</span>`);
+    }
+    $("cp-imp-badges").innerHTML = badges.join("");
+
+    if (parsed.files.length) {
+      $("cp-imp-files").innerHTML = parsed.files
+        .map((f) => {
+          const inst = isModelInstalledOnDisk(f.directory, f.name);
+          return `
+            <div class="file-row">
+              <div class="file-row-left">
+                <div class="file-row-info">
+                  <div class="file-row-name mono">${escapeHtml(f.name)}</div>
+                  <div class="file-row-sub">
+                    <span class="tag-pill mono">models/${escapeHtml(f.directory)}</span>
+                    <span class="tag-pill">${escapeHtml(f.source)}</span>
+                    ${inst ? `<span class="tag-pill emerald">Installed ✓</span>` : `<span class="tag-pill accent">To Download</span>`}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    } else {
+      $("cp-imp-files").innerHTML = `<div class="file-row"><span class="muted">ไม่มีไฟล์โมเดล (มีเฉพาะไฟล์ Workflow)</span></div>`;
+    }
+
+    preview.hidden = false;
+    $("btn-cp-import-only").disabled = false;
+    $("btn-cp-import-download").disabled = parsed.files.length === 0;
+  } catch (err) {
+    errEl.textContent = err.message || "อ่านไฟล์ JSON ไม่สำเร็จ";
+    errEl.hidden = false;
+  }
+}
+
+async function applyPendingImport({ startDownload = false } = {}) {
+  const pending = state.pendingImportPack;
+  if (!pending) return;
+
+  // 1. Apply bundled API keys to active session inputs
+  const appliedNotes = [];
+  if (pending.keys?.civitaiApiKey) {
+    $("civitai-key").value = pending.keys.civitaiApiKey;
+    updateCivitaiDownloadGuards();
+    appliedNotes.push("Civitai Key");
+  }
+  if (pending.keys?.hfToken) {
+    $("hf-token").value = pending.keys.hfToken;
+    appliedNotes.push("HF Token");
+  }
+
+  // 2. Save template card into current browser session
+  const now = new Date().toISOString().slice(0, 10);
+  const id = `pack_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const newPack = {
+    id,
+    title: pending.title,
+    description: pending.description,
+    files: pending.files,
+    workflow: pending.workflow || null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  state.customPacks.unshift(newPack);
+  saveCustomPacksToStorage();
+
+  // 3. Save attached Workflow JSON directly into ComfyUI/user/default/workflows/
+  if (newPack.workflow?.data) {
+    const ok = await persistWorkflowToComfyUI(newPack);
+    if (ok) appliedNotes.push("Workflow");
+  }
+
+  $("custom-pack-modal").hidden = true;
+  renderCategories();
+  renderTemplateGrid();
+
+  // 4. Optionally kick off model downloads immediately with inline Dock progress
+  if (startDownload && newPack.files.length > 0) {
+    const missing = newPack.files.filter((f) => !isModelInstalledOnDisk(f.directory, f.name));
+    const toQueue = missing.length > 0 ? missing : newPack.files;
+    try {
+      const items = toQueue.map((f) => {
+        const src = f.source || detectModelSourceFromUrl(f.url);
+        const key =
+          src === "civitai"
+            ? pending.keys?.civitaiApiKey || $("civitai-key")?.value.trim() || null
+            : pending.keys?.hfToken || $("hf-token")?.value.trim() || null;
+        return {
+          url: f.url,
+          filename: f.name,
+          directory: f.directory,
+          source: src,
+          api_key: key,
+          workflow_name: newPack.title,
+          force: false,
+        };
+      });
+      const res = await apiFetch("/api/downloads", {
+        method: "POST",
+        body: JSON.stringify({ items }),
+      });
+      mergeJobs(res.jobs || []);
+      const packKey = `custom:${newPack.id}`;
+      if (!state.selectedTemplates.has(packKey)) {
+        toggleTemplateSelection(packKey);
+      }
+      toast(
+        `Import "${newPack.title}" สำเร็จ${appliedNotes.length ? ` (${appliedNotes.join(" + ")})` : ""} และเริ่มดาวน์โหลด ${items.length} ไฟล์แล้ว`,
+        "success"
+      );
+    } catch (err) {
+      toast(`Import สำเร็จ แต่เริ่มดาวน์โหลดไม่สำเร็จ: ${err.message}`, "error");
+    }
+  } else {
+    toast(
+      `Import "${newPack.title}" สำเร็จแล้ว${appliedNotes.length ? ` (นำเข้า ${appliedNotes.join(" + ")})` : ""}`,
+      "success"
+    );
   }
 }
 
@@ -791,12 +1171,12 @@ function renderTemplateGrid() {
   $("template-result-count").textContent = `${filtered.length} workflows`;
 
   const createCardHtml = `
-    <article class="tpl-card tpl-card-create" id="card-create-custom-pack" role="button" tabindex="0" title="สร้างชุดโมเดลจากลิงก์ Hugging Face เก็บไว้ในเบราว์เซอร์">
+    <article class="tpl-card tpl-card-create" id="card-create-custom-pack" role="button" tabindex="0" title="สร้างหรือนำเข้า My Template (.json) พร้อมโมเดล, Workflow และ API Key">
       <div class="create-plus-circle" aria-hidden="true">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
       </div>
-      <h3 class="create-card-title">สร้างชุดโมเดลเอง</h3>
-      <p class="create-card-desc">รวมลิงก์ Hugging Face ไว้กดโหลดซ้ำ</p>
+      <h3 class="create-card-title">Create / Import My Template</h3>
+      <p class="create-card-desc">บันทึกหรือนำเข้า .json (โมเดล + Workflow + Key)</p>
     </article>
   `;
 
@@ -814,7 +1194,9 @@ function renderTemplateGrid() {
       const isSelected = state.selectedTemplates.has(tpl.name);
 
       if (tpl.isCustom) {
+        const pack = getCustomPackByName(tpl.name);
         const fileCount = (tpl.files || []).length;
+        const hasWorkflow = Boolean(pack?.workflow?.data);
         const folderPills = (tpl.tags || [])
           .slice(0, 3)
           .map((f) => `<span class="tag-pill mono">${escapeHtml(f)}</span>`)
@@ -824,10 +1206,10 @@ function renderTemplateGrid() {
             <div class="tpl-thumb">
               <div class="tpl-custom-cover">
                 <div class="tpl-custom-cover-count mono">${fileCount}</div>
-                <div class="tpl-custom-cover-label mono">HF MODEL${fileCount > 1 ? "S" : ""}</div>
+                <div class="tpl-custom-cover-label mono">MODEL${fileCount > 1 ? "S" : ""}${hasWorkflow ? " + WORKFLOW" : ""}</div>
                 <div class="tpl-custom-cover-folders">${folderPills}</div>
               </div>
-              <span class="tpl-cat-badge" style="border-color: var(--accent-border); color: var(--accent-bright);">My Pack</span>
+              <span class="tpl-cat-badge" style="border-color: var(--accent-border); color: var(--accent-bright);">My Template</span>
               <span class="tpl-check" aria-hidden="true">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
               </span>
@@ -837,11 +1219,14 @@ function renderTemplateGrid() {
               <h3 class="tpl-title" title="${escapeHtml(tpl.title)}">${escapeHtml(tpl.title)}</h3>
               <p class="tpl-desc">${escapeHtml(tpl.description)}</p>
               <div class="tpl-foot">
-                <div class="tpl-tags"><span class="tag-pill accent">Browser Saved</span></div>
+                <div class="tpl-tags">
+                  ${hasWorkflow ? `<span class="tag-pill emerald">Workflow ✓</span>` : `<span class="tag-pill accent">JSON</span>`}
+                </div>
                 <div class="tpl-card-actions">
-                  <button type="button" class="tpl-inspect-btn" data-edit-pack="${escapeHtml(tpl.customPackId)}" title="แก้ไขชุดโมเดลนี้">Edit</button>
+                  <button type="button" class="tpl-inspect-btn" data-edit-pack="${escapeHtml(tpl.customPackId)}" title="แก้ไข Template">Edit</button>
+                  <button type="button" class="tpl-inspect-btn" data-export-pack="${escapeHtml(tpl.customPackId)}" title="ดาวน์โหลดเป็นไฟล์ .json">Export</button>
                   <button type="button" class="tpl-inspect-btn" data-inspect-tpl="${escapeHtml(tpl.name)}" title="ดูรายชื่อไฟล์และดาวน์โหลด">Files</button>
-                  <button type="button" class="tpl-delete-btn" data-delete-pack="${escapeHtml(tpl.customPackId)}" title="ลบชุดโมเดลนี้">Delete</button>
+                  <button type="button" class="tpl-delete-btn" data-delete-pack="${escapeHtml(tpl.customPackId)}" title="ลบ Template นี้">Delete</button>
                 </div>
               </div>
             </div>
@@ -1223,14 +1608,22 @@ async function enqueueDockFiles() {
   btn.disabled = true;
   btn.textContent = "Starting...";
   try {
-    const items = chosen.map((f) => ({
-      url: f.url,
-      filename: f.name,
-      directory: f.directory,
-      source: "template",
-      workflow_name: (f.usedBy || [])[0] || "Template",
-      force: Boolean(f.installed),
-    }));
+    const items = chosen.map((f) => {
+      const src = detectModelSourceFromUrl(f.url);
+      const apiKey =
+        src === "civitai"
+          ? $("civitai-key")?.value.trim() || null
+          : $("hf-token")?.value.trim() || null;
+      return {
+        url: f.url,
+        filename: f.name,
+        directory: f.directory,
+        source: src === "civitai" ? "civitai" : "template",
+        api_key: apiKey,
+        workflow_name: (f.usedBy || [])[0] || "Template",
+        force: Boolean(f.installed),
+      };
+    });
     const res = await apiFetch("/api/downloads", {
       method: "POST",
       body: JSON.stringify({ items }),
@@ -2483,7 +2876,17 @@ function bindEvents() {
     const editPackBtn = e.target.closest("[data-edit-pack]");
     if (editPackBtn) {
       e.stopPropagation();
-      openCustomPackModal(editPackBtn.dataset.editPack);
+      openCustomPackModal(editPackBtn.dataset.editPack, "create");
+      return;
+    }
+    const exportPackBtn = e.target.closest("[data-export-pack]");
+    if (exportPackBtn) {
+      e.stopPropagation();
+      const pack = state.customPacks.find((p) => p.id === exportPackBtn.dataset.exportPack);
+      if (pack) {
+        downloadPackAsJsonFile(pack);
+        toast(`ส่งออก "${pack.title}.json" ลงเครื่องแล้ว`, "success");
+      }
       return;
     }
     const delPackBtn = e.target.closest("[data-delete-pack]");
@@ -2539,11 +2942,15 @@ function bindEvents() {
     }
   });
 
-  // Custom Model Pack Modal bindings
+  // Custom Model Pack Modal bindings (Create & Import)
   $("btn-close-custom-pack-modal").addEventListener("click", () => ($("custom-pack-modal").hidden = true));
   $("btn-cp-cancel").addEventListener("click", () => ($("custom-pack-modal").hidden = true));
+  $("btn-cp-import-cancel").addEventListener("click", () => ($("custom-pack-modal").hidden = true));
   $("custom-pack-modal").addEventListener("click", (e) => {
     if (e.target === $("custom-pack-modal")) $("custom-pack-modal").hidden = true;
+  });
+  document.querySelectorAll("[data-cp-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => switchCustomPackModalTab(tab.dataset.cpTab));
   });
   $("btn-cp-add-row").addEventListener("click", () => {
     const list = $("cp-rows-list");
@@ -2551,7 +2958,58 @@ function bindEvents() {
     list.appendChild(row);
     row.querySelector(".cp-url-input")?.focus();
   });
-  $("custom-pack-form").addEventListener("submit", handleSaveCustomPack);
+
+  // Optional Workflow attachment inside Create tab
+  $("cp-workflow-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      state.editingWorkflow = { filename: file.name, data };
+      updateEditingWorkflowUI();
+      if (!$("cp-title").value.trim()) {
+        $("cp-title").value = file.name.replace(/\.json$/i, "").replace(/[_-]+/g, " ");
+      }
+      toast(`แนบไฟล์ Workflow "${file.name}" แล้ว`, "success");
+    } catch (err) {
+      toast(`อ่านไฟล์ Workflow ไม่สำเร็จ: ${err.message}`, "error");
+    } finally {
+      e.target.value = "";
+    }
+  });
+  $("btn-cp-remove-wf").addEventListener("click", () => {
+    state.editingWorkflow = null;
+    updateEditingWorkflowUI();
+  });
+  $("btn-cp-extract-wf-models").addEventListener("click", () => {
+    if (!state.editingWorkflow?.data) return;
+    const detected = extractModelsFromComfyWorkflow(state.editingWorkflow.data);
+    if (!detected.length) return;
+    const list = $("cp-rows-list");
+    const existingUrls = new Set(
+      Array.from(list.querySelectorAll(".cp-url-input")).map((el) => el.value.trim()).filter(Boolean)
+    );
+    // Clear single blank placeholder row if present
+    if (list.children.length === 1 && !list.querySelector(".cp-url-input").value.trim()) {
+      list.innerHTML = "";
+    }
+    let added = 0;
+    for (const m of detected) {
+      if (existingUrls.has(m.url)) continue;
+      list.appendChild(createCustomPackRowEl(m.url, m.directory));
+      existingUrls.add(m.url);
+      added++;
+    }
+    toast(`ดึงลิงก์โมเดลจาก Workflow เพิ่มแล้ว ${added} ไฟล์`, "success");
+  });
+
+  $("custom-pack-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    saveCustomPack({ downloadJson: true });
+  });
+  $("btn-cp-save-only").addEventListener("click", () => {
+    saveCustomPack({ downloadJson: false });
+  });
   $("btn-cp-delete").addEventListener("click", () => {
     if (!state.editingPackId) return;
     const btn = $("btn-cp-delete");
@@ -2560,7 +3018,7 @@ function bindEvents() {
       btn.textContent = "ยืนยันการลบ?";
       setTimeout(() => {
         btn.classList.remove("confirming");
-        btn.textContent = "Delete Pack";
+        btn.textContent = "Delete";
       }, 3500);
       return;
     }
@@ -2569,66 +3027,42 @@ function bindEvents() {
     state.selectedTemplates.delete(delKey);
     saveCustomPacksToStorage();
     btn.classList.remove("confirming");
-    btn.textContent = "Delete Pack";
+    btn.textContent = "Delete";
     $("custom-pack-modal").hidden = true;
     renderCategories();
     renderTemplateGrid();
     updateSelectionDock();
-    toast("ลบชุดโมเดลออกจากเบราว์เซอร์แล้ว");
+    toast("ลบ Template ออกจากเบราว์เซอร์แล้ว");
   });
-  $("btn-cp-export").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(state.customPacks, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "comfyui_custom_model_packs.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
-    toast(`ส่งออกชุดโมเดล ${state.customPacks.length} รายการเป็น JSON แล้ว`, "success");
-  });
-  $("cp-import-file").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const imported = JSON.parse(text);
-      const list = Array.isArray(imported) ? imported : [imported];
-      let added = 0;
-      for (const item of list) {
-        if (!item || !item.title || !Array.isArray(item.files) || !item.files.length) continue;
-        const cleanFiles = item.files
-          .filter((f) => f && f.url)
-          .map((f) => {
-            const url = normalizeHfUrlClient(f.url);
-            const name = f.name || extractFilenameFromUrl(url);
-            return { name, url, directory: f.directory || suggestModelDirectoryClient(url, "checkpoints") };
-          })
-          .filter((f) => f.name);
-        if (!cleanFiles.length) continue;
-        state.customPacks.unshift({
-          id: `pack_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          title: String(item.title).trim(),
-          description: String(item.description || "").trim(),
-          files: cleanFiles,
-          createdAt: new Date().toISOString().slice(0, 10),
-          updatedAt: new Date().toISOString().slice(0, 10),
-        });
-        added++;
-      }
-      if (added > 0) {
-        saveCustomPacksToStorage();
-        $("custom-pack-modal").hidden = true;
-        renderCategories();
-        renderTemplateGrid();
-        toast(`นำเข้าชุดโมเดลสำเร็จ ${added} รายการ`, "success");
-      } else {
-        toast("ไม่พบข้อมูลชุดโมเดลที่ถูกต้องในไฟล์ JSON", "error");
-      }
-    } catch (err) {
-      toast(`อ่านไฟล์ JSON ไม่สำเร็จ: ${err.message}`, "error");
-    } finally {
-      e.target.value = "";
+
+  // Import Tab Dropzone & Actions
+  const dropzone = $("cp-dropzone");
+  const importInput = $("cp-import-file");
+  dropzone.addEventListener("click", () => importInput.click());
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      importInput.click();
     }
   });
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("drag-over");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag-over"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("drag-over");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleImportFileSelected(file);
+  });
+  importInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleImportFileSelected(file);
+    e.target.value = "";
+  });
+  $("btn-cp-import-only").addEventListener("click", () => applyPendingImport({ startDownload: false }));
+  $("btn-cp-import-download").addEventListener("click", () => applyPendingImport({ startDownload: true }));
   $("btn-load-more-templates").addEventListener("click", () => {
     state.visibleLimit += 48;
     renderTemplateGrid();
